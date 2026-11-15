@@ -29,9 +29,11 @@ async function main() {
   });
 
   try {
-    const data = await store.readMany(NAMA_TABEL);
+    // Tabel Trip* dibuat setelah pindah ke Postgres, tidak ada di spreadsheet
+    const diSheet = NAMA_TABEL.filter((t) => !t.startsWith("Trip"));
+    const data = await store.readMany(diSheet);
     // Pengguna dulu: tabel lain punya foreign key user_id. Urutan baris sheet = urutan insert (kolom `no`).
-    const urutan: NamaTabel[] = ["Pengguna", ...NAMA_TABEL.filter((t) => t !== "Pengguna")];
+    const urutan: NamaTabel[] = ["Pengguna", ...diSheet.filter((t) => t !== "Pengguna")];
     let gagal = false;
 
     for (const tabel of urutan) {

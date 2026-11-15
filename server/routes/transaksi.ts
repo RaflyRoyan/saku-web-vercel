@@ -11,6 +11,7 @@ import { kelompokIdDari } from "../services/kelompok.js";
 import { daftarLabel, labelFinal, labelSchema, MAKS_LABEL, ringkasanLabel, samaLabel } from "../services/label.js";
 import { assertBukanSplit } from "../services/split.js";
 import { assertBukanTagihanQris } from "../services/tagihan-qris.js";
+import { assertBukanTrip } from "../services/trip.js";
 import { periodeAktif } from "../services/saldo.js";
 import { rencanaSetorTerdampak, simpanSetor } from "../services/tabungan.js";
 import {
@@ -26,8 +27,8 @@ import type { DataTabel, RowUpdate } from "../db/store.js";
 const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan"] as const;
 /** POST/PUT juga butuh Anggaran untuk peringatan anggaran terlewati. */
 const TABEL_TULIS = [...TABEL, "Anggaran"] as const;
-/** PUT/DELETE: transaksi milik split bill & tagihan QRIS dikunci. */
-const TABEL_SPLIT = ["SplitBill", "SplitPeserta", "TagihanQris"] as const;
+/** PUT/DELETE: transaksi milik split bill, tagihan QRIS & trip dikunci. */
+const TABEL_SPLIT = ["SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripNota", "TripBayar"] as const;
 
 function parseAll(data: DataTabel<(typeof TABEL)[number]>) {
   return {
@@ -172,6 +173,7 @@ transaksi.put("/:id", jsonBody(transaksiBody), async (c) => {
   assertBukanTabungan(target.data, s.kategori);
   assertBukanSplit(target.data, rowsOf(data, "SplitBill"), rowsOf(data, "SplitPeserta"));
   assertBukanTagihanQris(target.data, rowsOf(data, "TagihanQris"));
+  assertBukanTrip(target.data, rowsOf(data, "Trip"), rowsOf(data, "TripNota"), rowsOf(data, "TripBayar"));
   const kolom = resolveTransaksi(body, s, uid, c.var.clock, target.data);
   // Label tidak dikirim → label lama tetap
   const label = body.label === undefined ? target.data.label : labelFinal(body.label ?? "", s.transaksi, uid);
@@ -198,6 +200,7 @@ transaksi.delete("/:id", async (c) => {
   assertBukanTabungan(target.data, s.kategori);
   assertBukanSplit(target.data, rowsOf(data, "SplitBill"), rowsOf(data, "SplitPeserta"));
   assertBukanTagihanQris(target.data, rowsOf(data, "TagihanQris"));
+  assertBukanTrip(target.data, rowsOf(data, "Trip"), rowsOf(data, "TripNota"), rowsOf(data, "TripBayar"));
 
   const after = s.transaksi.filter((r) => r.data.id !== target.data.id);
   const setor = rencanaSetorTerdampak([target.data.periode_id], s.periode, s.saldoAwal, after, s.tabungan, uid, c.var.clock);

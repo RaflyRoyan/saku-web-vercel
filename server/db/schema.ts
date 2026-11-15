@@ -205,6 +205,69 @@ export const SCHEMA = {
     ["transaksi_id", "teks"],
     ...AUDIT,
   ],
+  // Trip / patungan banyak pembayar. Saran transfer dihitung dari nota & pelunasan, tidak disimpan.
+  Trip: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["nama", "teks"],
+    ["tanggal", "tanggal"],
+    // Akun pengguna untuk menerima / mengirim pelunasan
+    ["akun_id", "teks"],
+    // Kategori pengeluaran saat pengguna melunasi utangnya
+    ["kategori_id", "teks"],
+    ...AUDIT,
+  ],
+  TripPeserta: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["trip_id", "teks"],
+    ["nama", "teks"],
+    ["saya", "boolean"],
+    ["urutan", "angka"],
+    ...AUDIT,
+  ],
+  TripNota: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["trip_id", "teks"],
+    ["tanggal", "tanggal"],
+    ["nama", "teks"],
+    ["pembayar_id", "teks"],
+    // Akun & kategori hanya kalau pembayarnya pengguna sendiri
+    ["akun_id", "teks"],
+    ["kategori_id", "teks"],
+    ["pajak", "angka"],
+    ["servis", "angka"],
+    ["diskon", "angka"],
+    ["total", "angka"],
+    ["transaksi_id", "teks"],
+    ["urutan", "angka"],
+    ...AUDIT,
+  ],
+  TripItem: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["nota_id", "teks"],
+    ["nama", "teks"],
+    ["qty", "angka"],
+    // Harga total baris (bukan per unit)
+    ["harga", "angka"],
+    // ID TripPeserta pemakai item, dipisah koma
+    ["peserta", "teks"],
+    ["urutan", "angka"],
+    ...AUDIT,
+  ],
+  TripBayar: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["trip_id", "teks"],
+    ["dari_id", "teks"],
+    ["ke_id", "teks"],
+    ["nominal", "angka"],
+    ["tanggal", "tanggal"],
+    ["transaksi_id", "teks"],
+    ...AUDIT,
+  ],
 } as const satisfies Record<string, readonly Kolom[]>;
 
 export type NamaTabel = keyof typeof SCHEMA;
@@ -243,6 +306,11 @@ export const ID_PREFIX = {
   SplitPeserta: "SP",
   Pengaturan: "PG",
   TagihanQris: "TQ",
+  Trip: "TP",
+  TripPeserta: "TE",
+  TripNota: "TN",
+  TripItem: "TI",
+  TripBayar: "TY",
 } as const satisfies Partial<Record<NamaTabel, string>>;
 
 interface TipeTs {

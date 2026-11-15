@@ -16,6 +16,7 @@ import { pengguna } from "./routes/pengguna.js";
 import { pengaturan } from "./routes/pengaturan.js";
 import { periode } from "./routes/periode.js";
 import { split } from "./routes/split.js";
+import { trip } from "./routes/trip.js";
 import { tagihanQris } from "./routes/tagihan-qris.js";
 import { tabungan } from "./routes/tabungan.js";
 import { transaksi } from "./routes/transaksi.js";
@@ -70,6 +71,7 @@ export function createApp(deps: Partial<AppDeps> = {}) {
   app.route("/berulang", berulang);
   app.route("/dashboard", dashboard);
   app.route("/split", split);
+  app.route("/trip", trip);
   app.route("/pengaturan", pengaturan);
   app.route("/tagihan-qris", tagihanQris);
 

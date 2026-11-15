@@ -21,6 +21,10 @@ import QrisPage from "./pages/QrisPage";
 import SplitDetailPage from "./pages/SplitDetailPage";
 import SplitFormPage from "./pages/SplitFormPage";
 import SplitPage from "./pages/SplitPage";
+import TripDetailPage from "./pages/TripDetailPage";
+import TripFormPage from "./pages/TripFormPage";
+import TripNotaFormPage from "./pages/TripNotaFormPage";
+import TripPage from "./pages/TripPage";
 import PenggunaPage from "./pages/PenggunaPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import RequireAuth from "./components/RequireAuth";
@@ -55,6 +59,12 @@ export default function App() {
             <Route path="/split/baru" element={<SplitFormPage />} />
             <Route path="/split/:id" element={<SplitDetailPage />} />
             <Route path="/split/:id/ubah" element={<SplitFormPage />} />
+            <Route path="/trip" element={<TripPage />} />
+            <Route path="/trip/baru" element={<TripFormPage />} />
+            <Route path="/trip/:id" element={<TripDetailPage />} />
+            <Route path="/trip/:id/ubah" element={<TripFormPage />} />
+            <Route path="/trip/:id/nota/baru" element={<TripNotaFormPage />} />
+            <Route path="/trip/:id/nota/:nid/ubah" element={<TripNotaFormPage />} />
             <Route path="/tabungan" element={<TabunganPage />} />
             <Route path="/master" element={<MasterPage />} />
             <Route path="/lainnya" element={<LainnyaPage />} />
