@@ -1,5 +1,6 @@
 // Rumus jadwal cicilan utang/piutang. Fungsi murni (tanpa DB) supaya bisa diport 1:1 ke Dart.
 // Uang = bilangan bulat rupiah; pembulatan Math.round, pembagian rata Math.floor + sisa ke cicilan terakhir.
+import { formatRupiah } from "../common/format.js";
 import { addMonths, jatuhTempo } from "./berulang.js";
 
 export type MetodeBunga = "tanpa" | "flat" | "anuitas";
@@ -63,4 +64,52 @@ export function totalJadwal(j: readonly BarisJadwal[]): { totalPokok: number; to
   const totalPokok = j.reduce((n, b) => n + b.pokok, 0);
   const totalBunga = j.reduce((n, b) => n + b.bunga, 0);
   return { totalPokok, totalBunga, totalBayar: totalPokok + totalBunga };
+}
+
+export interface CicilanTagihan {
+  id: string;
+  pokok: number;
+  bunga: number;
+  terbayarPokok: number;
+  terbayarBunga: number;
+}
+
+export interface Alokasi {
+  cicilanId: string;
+  pokok: number;
+  bunga: number;
+}
+
+export const sisaTagihan = (c: CicilanTagihan): number => c.pokok - c.terbayarPokok + (c.bunga - c.terbayarBunga);
+
+/** Nominal terbesar yang bisa dialokasikan: tagihan cicilan berjalan + sisa pokok semua cicilan sesudahnya. */
+export function batasBayar(belumLunas: readonly CicilanTagihan[]): number {
+  return belumLunas.reduce((n, c, i) => n + (i === 0 ? sisaTagihan(c) : c.pokok - c.terbayarPokok), 0);
+}
+
+/**
+ * Alokasi satu pembayaran. `belumLunas` urut `no_urut`, elemen pertama = cicilan berjalan: sisa bunganya dulu, lalu
+ * pokoknya. Kelebihan memotong **pokok** cicilan sesudahnya (bunganya tetap ditagih di jatuh temponya).
+ * Membayar lebih dari tagihan tidak boleh menghabiskan seluruh pokok saat masih ada cicilan sesudahnya (pakai Lunasi),
+ * supaya tidak tersisa cicilan yang hanya berisi bunga.
+ */
+export function alokasiBayar(belumLunas: readonly CicilanTagihan[], nominal: number): { alokasi: Alokasi[] } | { error: string } {
+  const [berjalan, ...sesudah] = belumLunas;
+  if (!berjalan) return { error: "Utang sudah lunas." };
+  const batas = batasBayar(belumLunas);
+  if (nominal > batas) return { error: `Nominal melebihi batas ${formatRupiah(batas)}.` };
+  if (nominal === batas && sesudah.length > 0 && nominal > sisaTagihan(berjalan)) return { error: "Untuk melunasi semuanya, pakai Lunasi." };
+
+  const bunga = Math.min(nominal, berjalan.bunga - berjalan.terbayarBunga);
+  const pokok = Math.min(nominal - bunga, berjalan.pokok - berjalan.terbayarPokok);
+  const alokasi: Alokasi[] = [{ cicilanId: berjalan.id, pokok, bunga }];
+  let sisa = nominal - bunga - pokok;
+  for (const c of sesudah) {
+    if (sisa <= 0) break;
+    const potong = Math.min(sisa, c.pokok - c.terbayarPokok);
+    if (potong <= 0) continue;
+    alokasi.push({ cicilanId: c.id, pokok: potong, bunga: 0 });
+    sisa -= potong;
+  }
+  return { alokasi };
 }
