@@ -1,3 +1,4 @@
+import { AppError, validationError } from "../common/errors.js";
 import type { Row } from "../repositories/rows.js";
 
 /** Rumus Target Tabungan (spec target-tabungan). Fungsi murni: tanpa akses database. */
@@ -83,4 +84,22 @@ export function targetDto(t: Row<"TargetTabungan">["data"], akunNama: string, te
     terkumpul,
     ...hitungTarget({ nominalTarget, terkumpul, tenggat: t.tenggat || null, hari }),
   };
+}
+
+type TargetRow = Row<"TargetTabungan">["data"];
+
+/** Akun yang punya target aktif, atau target arsip yang masih bersaldo: uangnya harus dialokasikan lewat target. */
+export function akunBerstatusTarget(targets: TargetRow[], rows: BarisGerak[], akunId: string): boolean {
+  const terkumpul = terkumpulPerTarget(rows);
+  return targets.some((t) => t.akun_id === akunId && (t.aktif !== false || (terkumpul.get(t.id) ?? 0) > 0));
+}
+
+/** Target tujuan setor/tarik/pindah. Null bila `targetId` kosong. `targets` sudah disaring milik pengguna. */
+export function pilihTarget(targets: TargetRow[], akunId: string, targetId: string | null | undefined): TargetRow | null {
+  if (!targetId) return null;
+  const t = targets.find((x) => x.id === targetId);
+  if (!t) throw validationError({ targetId: ["Target tidak ditemukan."] });
+  if (t.akun_id !== akunId) throw validationError({ targetId: [`Target ${t.nama} bukan untuk akun ini.`] });
+  if (t.aktif === false) throw new AppError(422, `Target ${t.nama} sudah diarsipkan.`);
+  return t;
 }

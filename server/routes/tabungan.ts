@@ -6,11 +6,12 @@ import { todayWib } from "../common/clock.js";
 import { AppError, validationError } from "../common/errors.js";
 import { formatRupiah } from "../common/format.js";
 import { jsonBody } from "../common/validation.js";
-import { findOwned, newId, newRow, rowsOf, type Row } from "../repositories/rows.js";
+import { findOwned, newId, newRow, rowsOf, updatedRow, type Row } from "../repositories/rows.js";
 import { pesanBelumDipilih, pilihanAkun } from "../services/akun-pengguna.js";
 import { addDays } from "../services/periode.js";
 import { ensureKategoriSistem } from "../services/pengguna.js";
 import { periodeAktif, saldoPerAkun } from "../services/saldo.js";
+import { akunBerstatusTarget, belumDialokasikan, pilihTarget, terkumpulPerTarget } from "../services/target-tabungan.js";
 import { transaksiMapper } from "../services/transaksi.js";
 
 const tanggalSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Format tanggal harus yyyy-MM-dd." });
@@ -28,6 +29,8 @@ export interface TabunganDto {
   nominal: number;
   keterangan: string;
   transaksiId: string | null;
+  targetId: string | null;
+  targetNama: string;
   /** `setor` = sisa saat tutup periode, `simpan` = setor langsung, `tarik`. */
   /** Hanya tarik / setor langsung di periode aktif yang boleh dihapus. */
   bisaHapus: boolean;
@@ -50,7 +53,7 @@ export const tabungan = new Hono<AppEnv>();
 tabungan.use(requireAuth);
 
 tabungan.get("/", async (c) => {
-  const { user, data } = await loadSession(c, ["Akun", "Periode", "Tabungan"]);
+  const { user, data } = await loadSession(c, ["Akun", "Periode", "Tabungan", "TargetTabungan"]);
   const uid = user.data.id;
   const akun = rowsOf(data, "Akun");
   const periode = rowsOf(data, "Periode");
@@ -61,9 +64,10 @@ tabungan.get("/", async (c) => {
   const namaAkun = new Map(akun.map((a) => [a.data.id, a.data.nama]));
   const namaPeriode = new Map(periode.map((p) => [p.data.id, p.data.nama]));
   const urutan = new Map(akun.map((a) => [a.data.id, a.data.urutan ?? 0]));
+  const namaTarget = new Map(rowsOf(data, "TargetTabungan").filter((r) => r.data.user_id === uid).map((t) => [t.data.id, t.data.nama]));
 
   const per = [...perAkun(milik)]
-    .map(([akunId, s]) => ({ akunId, nama: namaAkun.get(akunId) ?? "(akun dihapus)", setor: s.setor, tarik: s.tarik, saldo: s.setor - s.tarik }))
+    .map(([akunId, s]) => ({ akunId, nama: namaAkun.get(akunId) ?? "(akun dihapus)", setor: s.setor, tarik: s.tarik, saldo: s.setor - s.tarik, belumDialokasikan: belumDialokasikan(milik, akunId) }))
     .sort((a, b) => (urutan.get(a.akunId) ?? 0) - (urutan.get(b.akunId) ?? 0));
 
   const riwayat: TabunganDto[] = milik
@@ -81,6 +85,8 @@ tabungan.get("/", async (c) => {
       nominal: t.nominal ?? 0,
       keterangan: t.keterangan,
       transaksiId: t.transaksi_id || null,
+      targetId: t.target_id || null,
+      targetNama: (t.target_id && namaTarget.get(t.target_id)) || "",
       bisaHapus: (t.jenis === "tarik" || t.jenis === "simpan") && t.periode_id === aktifId,
     }));
 
@@ -96,6 +102,7 @@ const gerakSchema = z.object({
     .gt(0, { error: "Nominal harus lebih dari 0." })
     .max(1_000_000_000_000, { error: "Nominal terlalu besar." }),
   keterangan: z.string().trim().max(200, { error: "Keterangan maksimal 200 karakter." }).optional(),
+  targetId: z.string().trim().optional(),
 });
 
 /**
@@ -108,7 +115,7 @@ tabungan.post(
   jsonBody(gerakSchema),
   async (c) => {
     const body = c.req.valid("json");
-    const { user, data } = await loadSession(c, ["Akun", "AkunPengguna", "Kategori", "Periode", "Transaksi", "Tabungan"]);
+    const { user, data } = await loadSession(c, ["Akun", "AkunPengguna", "Kategori", "Periode", "Transaksi", "Tabungan", "TargetTabungan"]);
     const uid = user.data.id;
     const clock = c.var.clock;
     const today = todayWib(clock);
@@ -132,10 +139,21 @@ tabungan.post(
     const kat = kategori.find((k) => k.data.kode_sistem === "TARIK_TABUNGAN")?.data;
     if (!kat) throw new AppError(422, "Kategori sistem Tarik Tabungan belum ada. Hubungi admin.");
 
+    const targetsMilik = rowsOf(data, "TargetTabungan").map((r) => r.data).filter((t) => t.user_id === uid);
+    const target = pilihTarget(targetsMilik, a.id, body.targetId);
+
     const tabunganRows = rowsOf(data, "Tabungan");
-    const s = perAkun(tabunganRows.map((r) => r.data).filter((t) => t.user_id === uid)).get(a.id);
+    const gerak = tabunganRows.map((r) => r.data).filter((t) => t.user_id === uid);
+    const s = perAkun(gerak).get(a.id);
     const saldo = s ? s.setor - s.tarik : 0;
     if (body.nominal > saldo) throw new AppError(422, `Tabungan di ${a.nama} hanya ${formatRupiah(saldo)}.`);
+    if (target) {
+      const terkumpul = terkumpulPerTarget(gerak).get(target.id) ?? 0;
+      if (body.nominal > terkumpul) throw new AppError(422, `Target ${target.nama} hanya terkumpul ${formatRupiah(Math.max(0, terkumpul))}.`);
+    } else if (akunBerstatusTarget(targetsMilik, gerak, a.id)) {
+      const belum = belumDialokasikan(gerak, a.id);
+      if (body.nominal > belum) throw new AppError(422, `Tabungan yang belum dialokasikan di ${a.nama} hanya ${formatRupiah(Math.max(0, belum))}.`);
+    }
 
     const keterangan = body.keterangan || "Tarik tabungan";
     const transaksiId = newId("Transaksi", rowsOf(data, "Transaksi"));
@@ -150,7 +168,7 @@ tabungan.post(
       keterangan,
       transaksi_id: transaksiId,
       diteruskan: null,
-      target_id: "",
+      target_id: target?.id ?? "",
     };
     const transaksi = {
       id: transaksiId,
@@ -184,7 +202,7 @@ tabungan.post(
  */
 tabungan.post("/setor", jsonBody(gerakSchema), async (c) => {
   const body = c.req.valid("json");
-  const { user, data } = await loadSession(c, ["Akun", "AkunPengguna", "Kategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan"]);
+  const { user, data } = await loadSession(c, ["Akun", "AkunPengguna", "Kategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "TargetTabungan"]);
   const uid = user.data.id;
   const clock = c.var.clock;
   const today = todayWib(clock);
@@ -202,6 +220,8 @@ tabungan.post("/setor", jsonBody(gerakSchema), async (c) => {
   if (!a) throw validationError({ akunId: ["Akun tidak ditemukan."] });
   if (!a.aktif) throw validationError({ akunId: [`Akun ${a.nama} nonaktif dan tidak bisa dipakai.`] });
   if (!pilihanAkun(rowsOf(data, "AkunPengguna"), uid).dipilih(a.id)) throw validationError({ akunId: [pesanBelumDipilih(a.nama)] });
+
+  const target = pilihTarget(rowsOf(data, "TargetTabungan").map((r) => r.data).filter((t) => t.user_id === uid), a.id, body.targetId);
 
   const transaksiRows = rowsOf(data, "Transaksi");
   const saldoAkun = saldoPerAkun(aktif.data.id, rowsOf(data, "SaldoAwal"), transaksiRows).get(a.id) ?? 0;
@@ -235,7 +255,7 @@ tabungan.post("/setor", jsonBody(gerakSchema), async (c) => {
     keterangan,
     transaksi_id: transaksiId,
     diteruskan: null,
-    target_id: "",
+    target_id: target?.id ?? "",
   };
   const transaksi = {
     id: transaksiId,
@@ -259,6 +279,35 @@ tabungan.post("/setor", jsonBody(gerakSchema), async (c) => {
 
   const dto = transaksiMapper(akun, kategori)({ ...transaksi, created_by: uid, created_at: null, updated_by: "", updated_at: null });
   return c.json({ id: simpan.id, saldoTabunganAkun: saldoTabungan + body.nominal, transaksi: dto }, 201);
+});
+
+/** Pindahkan satu baris tabungan ke target lain, atau lepas (`targetId: null`). */
+tabungan.put("/:id/target", jsonBody(z.object({ targetId: z.string().trim().min(1).nullable() })), async (c) => {
+  const body = c.req.valid("json");
+  const { user, data } = await loadSession(c, ["Akun", "Tabungan", "TargetTabungan"]);
+  const uid = user.data.id;
+  const baris = findOwned(rowsOf(data, "Tabungan"), c.req.param("id"), uid);
+  const targetsMilik = rowsOf(data, "TargetTabungan").map((r) => r.data).filter((t) => t.user_id === uid);
+  const target = pilihTarget(targetsMilik, baris.data.akun_id, body.targetId);
+
+  const sesudah = rowsOf(data, "Tabungan")
+    .map((r) => r.data)
+    .filter((t) => t.user_id === uid)
+    .map((t) => (t.id === baris.data.id ? { ...t, target_id: target?.id ?? "" } : t));
+  const terkumpul = terkumpulPerTarget(sesudah);
+  for (const id of new Set([baris.data.target_id, target?.id].filter(Boolean))) {
+    if ((terkumpul.get(id!) ?? 0) < 0) {
+      throw new AppError(422, `Pemindahan ini membuat target ${targetsMilik.find((t) => t.id === id)?.nama ?? ""} bernilai negatif.`);
+    }
+  }
+  if (akunBerstatusTarget(targetsMilik, sesudah, baris.data.akun_id) && belumDialokasikan(sesudah, baris.data.akun_id) < 0) {
+    throw new AppError(422, "Pemindahan ini membuat tabungan yang belum dialokasikan bernilai negatif.");
+  }
+
+  await c.var.store().batch([
+    { jenis: "update", tabel: "Tabungan", baris: updatedRow("Tabungan", baris.data, { target_id: target?.id ?? "" }, uid, c.var.clock) },
+  ]);
+  return c.json({ id: baris.data.id, targetId: target?.id ?? null, targetNama: target?.nama ?? "" });
 });
 
 /** Hapus tarik / setor langsung di periode aktif beserta transaksinya (satu transaksi database). */
