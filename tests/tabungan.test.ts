@@ -203,7 +203,7 @@ describe("setor langsung ke tabungan (tanpa tutup periode)", () => {
 
     const tab = (await budi.get("/tabungan")).body;
     expect(tab.total).toBe(1_000_000);
-    expect(tab.perAkun).toEqual([{ akunId: akun.BCA, nama: "BCA", setor: 1_000_000, tarik: 0, saldo: 1_000_000 }]);
+    expect(tab.perAkun).toEqual([{ akunId: akun.BCA, nama: "BCA", setor: 1_000_000, tarik: 0, saldo: 1_000_000, belumDialokasikan: 1_000_000 }]);
     expect(tab.riwayat[0]).toMatchObject({ jenis: "simpan", keterangan: "Dana darurat", bisaHapus: true, transaksiId: res.body.transaksi.id });
 
     const r = (await budi.get(`/periode/${p1.id}/ringkasan`)).body as Ringkasan;
