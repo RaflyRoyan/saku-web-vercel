@@ -6,10 +6,12 @@ import type { Store } from "../db/store.js";
 import { newId, newRow, rowsOf, type Row } from "../repositories/rows.js";
 import { ensureKategoriSistem } from "./pengguna.js";
 import { KODE_UTANG } from "./utang-kode.js";
-import { hitungJadwal, type BarisJadwal } from "./utang-hitung.js";
+import { hitungJadwal, sisaTagihan, type BarisJadwal } from "./utang-hitung.js";
 
 export type U = Row<"Utang">["data"];
 export type C = Row<"UtangCicilan">["data"];
+export type P = Row<"UtangPembayaran">["data"];
+export type A = Row<"UtangPembayaranAlokasi">["data"];
 export type Arah = "utang" | "piutang";
 export type StatusUtang = "aktif" | "terlambat" | "lunas";
 
@@ -68,17 +70,22 @@ export const utangBody = z.object({
 
 const akunBayar = z.string({ error: "Akun wajib dipilih." }).trim().min(1, { error: "Akun wajib dipilih." });
 
-/** Bayar satu cicilan atau lunasi sisa. Tanggal kosong = hari ini. */
+/** Lunasi sisa. Tanggal kosong = hari ini. */
 export const bayarBody = z.object({ tanggal: tanggalSchema.optional(), akunId: akunBayar });
 
+const nominalSchema = z
+  .number({ error: "Nominal harus berupa angka." })
+  .int({ error: "Nominal harus bilangan bulat." })
+  .gt(0, { error: "Nominal harus lebih dari 0." })
+  .max(MAKS, { error: "Nominal terlalu besar." });
+
+/** Bayar cicilan berjalan. Nominal kosong = sisa tagihannya. */
+export const bayarCicilanBody = bayarBody.extend({ nominal: nominalSchema.nullish() });
+
+export const pratinjauBayarBody = z.object({ nominal: nominalSchema });
+
 /** Bayar bebas untuk utang tanpa cicilan. */
-export const bayarBebasBody = bayarBody.extend({
-  nominal: z
-    .number({ error: "Nominal harus berupa angka." })
-    .int({ error: "Nominal harus bilangan bulat." })
-    .gt(0, { error: "Nominal harus lebih dari 0." })
-    .max(MAKS, { error: "Nominal terlalu besar." }),
-});
+export const bayarBebasBody = bayarBody.extend({ nominal: nominalSchema });
 
 export type PratinjauBody = z.infer<typeof pratinjauBody>;
 export type UtangBody = z.infer<typeof utangBody>;
@@ -148,7 +155,7 @@ export function idBaru(tabel: Parameters<typeof newId>[0], existing: { data: { i
   });
 }
 
-/** Baris cicilan baru (status menunggu) dari jadwal. */
+/** Baris cicilan baru dari jadwal. */
 export function barisCicilan(
   utangId: string,
   uid: string,
@@ -169,11 +176,6 @@ export function barisCicilan(
         pokok: j.pokok,
         bunga: j.bunga,
         bunga_jadwal: j.bunga,
-        status: "menunggu",
-        tanggal_bayar: null,
-        akun_id: "",
-        transaksi_pokok_id: "",
-        transaksi_bunga_id: "",
       },
       uid,
       clock,
@@ -211,26 +213,91 @@ export const idKategoriDariKode = (kategori: Row<"Kategori">[], kode: string): s
 export const cicilanDari = (cicilan: Row<"UtangCicilan">[], utangId: string): C[] =>
   cicilan.filter((c) => c.data.utang_id === utangId).map((c) => c.data).sort((a, b) => (a.no_urut ?? 0) - (b.no_urut ?? 0));
 
-export function sisaUtang(u: U, cicilan: readonly C[]): { terbayar: number; sisa: number } {
-  const terbayar = cicilan.filter((c) => c.status === "lunas").reduce((n, c) => n + (c.pokok ?? 0), 0);
+export type StatusCicilan = "menunggu" | "sebagian" | "lunas";
+
+/** Satu cicilan beserta turunan pembayarannya. */
+export interface Keadaan {
+  id: string;
+  noUrut: number;
+  jatuhTempo: string | null;
+  /** Pokok menurut jadwal. */
+  pokok: number;
+  /** Bunga yang ditagih (diturunkan saat lunasi dipercepat). */
+  bunga: number;
+  bungaJadwal: number;
+  terbayarPokok: number;
+  terbayarBunga: number;
+  sisaTagihan: number;
+  status: StatusCicilan;
+  /** Tanggal pembayaran yang membuatnya lunas. */
+  tanggalBayar: string | null;
+}
+
+/** Cicilan dan pembayaran satu utang. `pembayaran` urut terlama → terbaru. */
+export interface Buku {
+  cicilan: Keadaan[];
+  pembayaran: P[];
+  alokasi: A[];
+}
+
+export interface TabelBayar {
+  cicilan: Row<"UtangCicilan">[];
+  pembayaran: Row<"UtangPembayaran">[];
+  alokasi: Row<"UtangPembayaranAlokasi">[];
+}
+
+export function susunBuku(t: TabelBayar, utangId: string): Buku {
+  const pembayaran = t.pembayaran.filter((r) => r.data.utang_id === utangId).map((r) => r.data);
+  const urut = new Map(pembayaran.map((p, i) => [p.id, i]));
+  const alokasi = t.alokasi.filter((r) => urut.has(r.data.pembayaran_id)).map((r) => r.data);
+  const cicilan = cicilanDari(t.cicilan, utangId).map((c): Keadaan => {
+    const masuk = alokasi.filter((a) => a.cicilan_id === c.id);
+    const dasar = {
+      id: c.id,
+      pokok: c.pokok ?? 0,
+      bunga: c.bunga ?? 0,
+      terbayarPokok: masuk.reduce((n, a) => n + (a.pokok ?? 0), 0),
+      terbayarBunga: masuk.reduce((n, a) => n + (a.bunga ?? 0), 0),
+    };
+    const sisa = sisaTagihan(dasar);
+    const status: StatusCicilan = sisa <= 0 ? "lunas" : dasar.terbayarPokok + dasar.terbayarBunga > 0 ? "sebagian" : "menunggu";
+    const terakhir = Math.max(-1, ...masuk.map((a) => urut.get(a.pembayaran_id)!));
+    return {
+      ...dasar,
+      noUrut: c.no_urut ?? 0,
+      jatuhTempo: c.jatuh_tempo,
+      bungaJadwal: c.bunga_jadwal ?? 0,
+      sisaTagihan: sisa,
+      status,
+      tanggalBayar: status === "lunas" ? (pembayaran[terakhir]?.tanggal ?? null) : null,
+    };
+  });
+  return { cicilan, pembayaran, alokasi };
+}
+
+export function sisaUtang(u: U, buku: Buku): { terbayar: number; sisa: number } {
+  const terbayar =
+    (u.tenor_bulan ?? 0) > 0
+      ? buku.cicilan.reduce((n, c) => n + c.terbayarPokok, 0)
+      : buku.pembayaran.reduce((n, p) => n + (p.pokok ?? 0), 0);
   return { terbayar, sisa: (u.pokok ?? 0) - terbayar };
 }
 
-/** Terlambat = ada cicilan menunggu yang lewat jatuh tempo (atau jatuh tempo manual utang tanpa cicilan). */
-export function statusUtang(u: U, cicilan: readonly C[], hari: string): StatusUtang {
-  const { sisa } = sisaUtang(u, cicilan);
-  if (sisa <= 0) return "lunas";
-  const telat =
-    (u.tenor_bulan ?? 0) > 0
-      ? cicilan.some((c) => c.status === "menunggu" && !!c.jatuh_tempo && c.jatuh_tempo < hari)
-      : !!u.jatuh_tempo && u.jatuh_tempo < hari;
+/** Terlambat = ada cicilan belum lunas yang lewat jatuh tempo (atau jatuh tempo manual utang tanpa cicilan). */
+export function statusUtang(u: U, buku: Buku, hari: string): StatusUtang {
+  const bercicilan = (u.tenor_bulan ?? 0) > 0;
+  const lunas = bercicilan ? buku.cicilan.every((c) => c.status === "lunas") : sisaUtang(u, buku).sisa <= 0;
+  if (lunas) return "lunas";
+  const telat = bercicilan
+    ? buku.cicilan.some((c) => c.status !== "lunas" && !!c.jatuhTempo && c.jatuhTempo < hari)
+    : !!u.jatuh_tempo && u.jatuh_tempo < hari;
   return telat ? "terlambat" : "aktif";
 }
 
-/** Jatuh tempo terdekat yang belum dibayar. */
-export function jatuhTempoTerdekat(u: U, cicilan: readonly C[]): string | null {
-  if ((u.tenor_bulan ?? 0) > 0) return cicilan.find((c) => c.status === "menunggu")?.jatuh_tempo ?? null;
-  return sisaUtang(u, cicilan).sisa > 0 ? u.jatuh_tempo : null;
+/** Jatuh tempo terdekat yang belum lunas. */
+export function jatuhTempoTerdekat(u: U, buku: Buku): string | null {
+  if ((u.tenor_bulan ?? 0) > 0) return buku.cicilan.find((c) => c.status !== "lunas")?.jatuhTempo ?? null;
+  return sisaUtang(u, buku).sisa > 0 ? u.jatuh_tempo : null;
 }
 
 export interface ItemUtang {
@@ -252,8 +319,8 @@ export interface ItemUtang {
   rujukan: { tipe: string; id: string };
 }
 
-export function itemManual(u: U, cicilan: readonly C[], hari: string): ItemUtang {
-  const { terbayar, sisa } = sisaUtang(u, cicilan);
+export function itemManual(u: U, buku: Buku, hari: string): ItemUtang {
+  const { terbayar, sisa } = sisaUtang(u, buku);
   const bercicilan = (u.tenor_bulan ?? 0) > 0;
   return {
     id: u.id,
@@ -264,34 +331,46 @@ export function itemManual(u: U, cicilan: readonly C[], hari: string): ItemUtang
     pokok: u.pokok ?? 0,
     terbayar,
     sisa,
-    jatuhTempo: jatuhTempoTerdekat(u, cicilan),
-    status: statusUtang(u, cicilan, hari),
+    jatuhTempo: jatuhTempoTerdekat(u, buku),
+    status: statusUtang(u, buku, hari),
     tenorBulan: u.tenor_bulan ?? 0,
-    cicilanLunas: bercicilan ? cicilan.filter((c) => c.status === "lunas").length : 0,
-    cicilanTotal: bercicilan ? cicilan.length : 0,
+    cicilanLunas: bercicilan ? buku.cicilan.filter((c) => c.status === "lunas").length : 0,
+    cicilanTotal: bercicilan ? buku.cicilan.length : 0,
     aktif: u.aktif,
     rujukan: { tipe: "manual", id: u.id },
   };
 }
 
-export function cicilanDto(c: C) {
-  return {
-    id: c.id,
-    noUrut: c.no_urut ?? 0,
-    jatuhTempo: c.jatuh_tempo,
-    pokok: c.pokok ?? 0,
-    bunga: c.bunga ?? 0,
-    bungaJadwal: c.bunga_jadwal ?? 0,
-    total: (c.pokok ?? 0) + (c.bunga ?? 0),
-    status: c.status,
-    tanggalBayar: c.tanggal_bayar,
-    akunId: c.akun_id || null,
-  };
+export const cicilanDto = (c: Keadaan) => ({ ...c, total: c.pokok + c.bunga });
+
+/** Alokasi satu pembayaran, urut nomor cicilan. */
+export function alokasiDto(buku: Pick<Buku, "cicilan">, alokasi: readonly { cicilanId: string; pokok: number; bunga: number }[]) {
+  const nomor = new Map(buku.cicilan.map((c) => [c.id, c.noUrut]));
+  return alokasi
+    .map((a) => ({ cicilanId: a.cicilanId, noUrut: nomor.get(a.cicilanId) ?? 0, pokok: a.pokok, bunga: a.bunga }))
+    .sort((a, b) => a.noUrut - b.noUrut);
 }
 
-export function detailUtang(u: U, cicilan: readonly C[], hari: string) {
+function pembayaranDto(buku: Buku) {
+  return buku.pembayaran.map((p, i) => ({
+    id: p.id,
+    jenis: p.jenis,
+    tanggal: p.tanggal ?? "",
+    akunId: p.akun_id || null,
+    nominal: p.nominal ?? 0,
+    pokok: p.pokok ?? 0,
+    bunga: p.bunga ?? 0,
+    bisaDibatalkan: i === buku.pembayaran.length - 1,
+    alokasi: alokasiDto(
+      buku,
+      buku.alokasi.filter((a) => a.pembayaran_id === p.id).map((a) => ({ cicilanId: a.cicilan_id, pokok: a.pokok ?? 0, bunga: a.bunga ?? 0 })),
+    ),
+  }));
+}
+
+export function detailUtang(u: U, buku: Buku, hari: string) {
   return {
-    ...itemManual(u, cicilan, hari),
+    ...itemManual(u, buku, hari),
     tanggal: u.tanggal ?? "",
     metodeBunga: u.metode_bunga,
     bungaBps: u.bunga_bps ?? 0,
@@ -301,6 +380,7 @@ export function detailUtang(u: U, cicilan: readonly C[], hari: string) {
     catatSaldo: u.catat_saldo,
     akunId: u.akun_id || null,
     transaksiId: u.transaksi_id || null,
-    cicilan: cicilan.map(cicilanDto),
+    cicilan: buku.cicilan.map(cicilanDto),
+    pembayaran: pembayaranDto(buku),
   };
 }

@@ -14,7 +14,7 @@ import { ringkasanUtang } from "../services/utang-gabungan.js";
 import { pengingatDto } from "./berulang.js";
 import { isiGabungan } from "./utang.js";
 
-const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Berulang", "BerulangLewati", "Anggaran", "Utang", "UtangCicilan", "TargetTabungan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
+const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Berulang", "BerulangLewati", "Anggaran", "Utang", "UtangCicilan", "UtangPembayaran", "UtangPembayaranAlokasi", "TargetTabungan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
 
 export const dashboard = new Hono<AppEnv>();
 

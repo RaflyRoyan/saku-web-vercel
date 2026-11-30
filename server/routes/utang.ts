@@ -10,31 +10,42 @@ import { findOwned, newId, newRow, rowsOf, updatedRow, type Row } from "../repos
 import { rencanaSetorTerdampak, simpanSetor } from "../services/tabungan.js";
 import { peringatanSaldo, resolveTransaksi } from "../services/transaksi.js";
 import {
+  alokasiDto,
   barisCicilan,
   bayarBebasBody,
   bayarBody,
+  bayarCicilanBody,
   cekJadwal,
   cekUtang,
   cicilanDari,
+  cicilanDto,
   deskripsiBayar,
   detailUtang,
+  idBaru,
   idKategoriDariKode,
   jadwalDari,
   kodeArus,
   KOLOM_TERKUNCI,
   kolomUtang,
   pastikanKategoriUtang,
+  pratinjauBayarBody,
   pratinjauBody,
   sisaUtang,
+  statusUtang,
+  susunBuku,
   utangBody,
+  type A,
+  type Buku,
   type C,
+  type P,
+  type TabelBayar,
   type U,
   type UtangBody,
 } from "../services/utang.js";
 import { daftarGabungan, filterUtang, pengingatUtang, ringkasanUtang } from "../services/utang-gabungan.js";
-import { hitungJadwal, totalJadwal } from "../services/utang-hitung.js";
+import { alokasiBayar, hitungJadwal, totalJadwal, type Alokasi } from "../services/utang-hitung.js";
 
-const TABEL = ["Akun", "AkunPengguna", "Kategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Utang", "UtangCicilan"] as const;
+const TABEL = ["Akun", "AkunPengguna", "Kategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Utang", "UtangCicilan", "UtangPembayaran", "UtangPembayaranAlokasi"] as const;
 
 function parseAll(data: DataTabel<(typeof TABEL)[number]>, kategori = rowsOf(data, "Kategori")) {
   return {
@@ -47,6 +58,8 @@ function parseAll(data: DataTabel<(typeof TABEL)[number]>, kategori = rowsOf(dat
     tabungan: rowsOf(data, "Tabungan"),
     utang: rowsOf(data, "Utang"),
     cicilan: rowsOf(data, "UtangCicilan"),
+    pembayaran: rowsOf(data, "UtangPembayaran"),
+    alokasi: rowsOf(data, "UtangPembayaranAlokasi"),
   };
 }
 
@@ -91,6 +104,8 @@ export function isiGabungan(data: DataTabel<(typeof TABEL_DAFTAR)[number]>) {
   return {
     utang: rowsOf(data, "Utang"),
     cicilan: rowsOf(data, "UtangCicilan"),
+    pembayaran: rowsOf(data, "UtangPembayaran"),
+    alokasi: rowsOf(data, "UtangPembayaranAlokasi"),
     splitBill: rowsOf(data, "SplitBill"),
     splitPeserta: rowsOf(data, "SplitPeserta"),
     tagihan: rowsOf(data, "TagihanQris"),
@@ -101,6 +116,12 @@ export function isiGabungan(data: DataTabel<(typeof TABEL_DAFTAR)[number]>) {
     bayar: rowsOf(data, "TripBayar"),
   };
 }
+
+const tabelBayar = (data: DataTabel<"UtangCicilan" | "UtangPembayaran" | "UtangPembayaranAlokasi">) => ({
+  cicilan: rowsOf(data, "UtangCicilan"),
+  pembayaran: rowsOf(data, "UtangPembayaran"),
+  alokasi: rowsOf(data, "UtangPembayaranAlokasi"),
+});
 
 export const utang = new Hono<AppEnv>();
 
@@ -122,7 +143,8 @@ utang.post("/pratinjau-jadwal", jsonBody(pratinjauBody), async (c) => {
   return c.json({ cicilan: jadwal.map((j) => ({ ...j, total: j.pokok + j.bunga })), ...totalJadwal(jadwal) });
 });
 
-const TABEL_DAFTAR = ["Utang", "UtangCicilan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
+const TABEL_BUKU = ["Utang", "UtangCicilan", "UtangPembayaran", "UtangPembayaranAlokasi"] as const;
+const TABEL_DAFTAR = ["Utang", "UtangCicilan", "UtangPembayaran", "UtangPembayaranAlokasi", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
 
 const ARAH = ["utang", "piutang"];
 const STATUS = ["aktif", "terlambat", "lunas", "semua"];
@@ -148,14 +170,14 @@ utang.get("/", async (c) => {
 utang.get("/pengingat", async (c) => {
   const tanggal = c.req.query("tanggal");
   if (tanggal && !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) throw validationError({ tanggal: ["Format tanggal harus yyyy-MM-dd."] });
-  const { user, data } = await loadSession(c, ["Utang", "UtangCicilan"]);
-  return c.json(pengingatUtang({ utang: rowsOf(data, "Utang"), cicilan: rowsOf(data, "UtangCicilan") }, user.data.id, tanggal ?? todayWib(c.var.clock)));
+  const { user, data } = await loadSession(c, TABEL_BUKU);
+  return c.json(pengingatUtang({ utang: rowsOf(data, "Utang"), ...tabelBayar(data) }, user.data.id, tanggal ?? todayWib(c.var.clock)));
 });
 
 utang.get("/:id", async (c) => {
-  const { user, data } = await loadSession(c, ["Utang", "UtangCicilan"]);
+  const { user, data } = await loadSession(c, TABEL_BUKU);
   const u = findOwned(rowsOf(data, "Utang"), c.req.param("id"), user.data.id);
-  return c.json(detailUtang(u.data, cicilanDari(rowsOf(data, "UtangCicilan"), u.data.id), todayWib(c.var.clock)));
+  return c.json(detailUtang(u.data, susunBuku(tabelBayar(data), u.data.id), todayWib(c.var.clock)));
 });
 
 utang.post("/", jsonBody(utangBody), async (c) => {
@@ -193,7 +215,8 @@ utang.post("/", jsonBody(utangBody), async (c) => {
     ...(cicilan.length ? [{ jenis: "insert", tabel: "UtangCicilan", baris: cicilan } as Operasi] : []),
     ...ops,
   ]);
-  const hasil = detailUtang(baris, cicilan, hari);
+  const buku = susunBuku({ cicilan: cicilan.map((data) => ({ data })), pembayaran: [], alokasi: [] }, id);
+  const hasil = detailUtang(baris, buku, hari);
   return c.json({ ...hasil, peringatan }, 201);
 });
 
@@ -218,12 +241,13 @@ utang.put("/:id", jsonBody(utangBody), async (c) => {
   periksa(penuh);
   const kolom = kolomUtang(penuh, hari);
   const terkunciBerubah = KOLOM_TERKUNCI.some((k) => kolom[k] !== u[k]);
-  const sudahBayar = lama.some((x) => x.status === "lunas");
+  const sudahBayar = rowsOf(data, "UtangPembayaran").some((r) => r.data.utang_id === u.id);
   if (terkunciBerubah && sudahBayar) {
     throw new AppError(409, "Utang yang sudah ada pembayaran hanya bisa diubah pihak, keterangan, jatuh tempo, pengingat, dan status aktif.");
   }
 
   const ops: Operasi[] = [];
+  let cicilanBaru = s.cicilan;
   let transaksiId = u.transaksi_id;
   let after = s.transaksi;
   const periode: string[] = [];
@@ -256,15 +280,16 @@ utang.put("/:id", jsonBody(utangBody), async (c) => {
     for (const x of lama) ops.push({ jenis: "delete", tabel: "UtangCicilan", id: x.id });
     const baru = barisCicilan(u.id, uid, jadwalDari(kolom), s.cicilan, clock);
     if (baru.length) ops.push({ jenis: "insert", tabel: "UtangCicilan", baris: baru });
+    cicilanBaru = baru.map((data) => ({ data }));
   }
 
   const ubah = updatedRow("Utang", u, { ...kolom, transaksi_id: transaksiId }, uid, clock);
   const setor = rencanaSetorTerdampak(periode, s.periode, s.saldoAwal, after, s.tabungan, uid, clock);
   await simpanSetor(store, setor, [{ jenis: "update", tabel: "Utang", baris: ubah }, ...ops]);
 
-  const cicilanBaru = terkunciBerubah ? cicilanDari(rowsOf(await store.read(["UtangCicilan"], { userId: uid }), "UtangCicilan"), u.id) : lama;
   const peringatan = transaksiAkhir ? peringatanSaldo(transaksiAkhir, s.saldoAwal, after, s.akun) : [];
-  return c.json({ ...detailUtang(ubah, cicilanBaru, hari), peringatan });
+  const buku = susunBuku({ cicilan: cicilanBaru, pembayaran: s.pembayaran, alokasi: s.alokasi }, u.id);
+  return c.json({ ...detailUtang(ubah, buku, hari), peringatan });
 });
 
 utang.delete("/:id", async (c) => {
@@ -273,7 +298,7 @@ utang.delete("/:id", async (c) => {
   const s = parseAll(data);
   const u = findOwned(s.utang, c.req.param("id"), uid).data;
   const cicilan = cicilanDari(s.cicilan, u.id);
-  if (cicilan.some((x) => x.status === "lunas")) throw new AppError(409, "Utang yang sudah ada pembayaran tidak bisa dihapus.");
+  if (s.pembayaran.some((r) => r.data.utang_id === u.id)) throw new AppError(409, "Utang yang sudah ada pembayaran tidak bisa dihapus.");
   const tr = s.transaksi.find((r) => r.data.id === u.transaksi_id);
   const after = s.transaksi.filter((r) => r !== tr);
   const setor = rencanaSetorTerdampak(tr ? [tr.data.periode_id] : [], s.periode, s.saldoAwal, after, s.tabungan, uid, c.var.clock);
@@ -288,12 +313,11 @@ utang.delete("/:id", async (c) => {
 // ---------- Pembayaran ----------
 
 type Arus = { readonly kode: string; readonly tipe: "masuk" | "keluar" };
+type TrBaru = Omit<T, "created_by" | "created_at" | "updated_by" | "updated_at">;
 
 /** Pembuat transaksi pembayaran: tiap `buat` memvalidasi lewat aturan transaksi biasa dan menampung hasilnya. */
-function pembuatTransaksi(s: Isi, uid: string, clock: Clock, u: U, akunId: string, tanggal: string) {
-  if (tanggal < (u.tanggal ?? "")) throw validationError({ tanggal: ["Tanggal bayar tidak boleh sebelum tanggal utang."] });
-  const kode = kodeArus(u.arah);
-  const baru: Omit<T, "created_by" | "created_at" | "updated_by" | "updated_at">[] = [];
+function pembuatTransaksi(s: Isi, uid: string, clock: Clock, akunId: string, tanggal: string) {
+  const baru: TrBaru[] = [];
   const dipakai: { data: { id: string } }[] = [...s.transaksi];
   /** Mengembalikan ID transaksi, atau "" kalau nominal 0 (tidak ada yang dicatat). */
   const buat = (arus: Arus, nominal: number, deskripsi: string): string => {
@@ -311,27 +335,20 @@ function pembuatTransaksi(s: Isi, uid: string, clock: Clock, u: U, akunId: strin
     baru.push({ id, user_id: uid, ...kolom, berulang_id: "", label: "" });
     return id;
   };
-  return { baru, buat, kode };
+  return { baru, buat };
 }
 
-/** Insert transaksi baru + hapus `hapus` + setor ulang periode terdampak + `ops`, satu `store.batch`. Mengembalikan peringatan saldo. */
-async function simpanPembayaran(
-  c: { var: AppEnv["Variables"] },
-  s: Isi,
-  uid: string,
-  pembuat: ReturnType<typeof pembuatTransaksi>,
-  hapus: T[],
-  ops: Operasi[],
-): Promise<string[]> {
+/** Insert transaksi `baru` + hapus `hapus` + setor ulang periode terdampak + `ops`, satu `store.batch`. Mengembalikan peringatan saldo. */
+async function simpanPembayaran(c: { var: AppEnv["Variables"] }, s: Isi, uid: string, baru: TrBaru[], hapus: T[], ops: Operasi[]): Promise<string[]> {
   const clock = c.var.clock;
-  const penuh = pembuat.baru.map((b) => tanpaAudit(b, uid, clock));
+  const penuh = baru.map((b) => tanpaAudit(b, uid, clock));
   const after = [...s.transaksi.filter((r) => !hapus.includes(r.data)), ...penuh.map((data) => ({ data }))];
-  const periode = [...pembuat.baru.map((b) => b.periode_id), ...hapus.map((t) => t.periode_id)];
+  const periode = [...baru.map((b) => b.periode_id), ...hapus.map((t) => t.periode_id)];
   const setor = rencanaSetorTerdampak(periode, s.periode, s.saldoAwal, after, s.tabungan, uid, clock);
   await simpanSetor(c.var.store(), setor, [
     ...ops,
     ...hapus.map((t) => ({ jenis: "delete", tabel: "Transaksi", id: t.id }) as Operasi),
-    ...(pembuat.baru.length ? [{ jenis: "insert", tabel: "Transaksi", baris: pembuat.baru.map((b) => newRow("Transaksi", b, uid, clock)) } as Operasi] : []),
+    ...(baru.length ? [{ jenis: "insert", tabel: "Transaksi", baris: baru.map((b) => newRow("Transaksi", b, uid, clock)) } as Operasi] : []),
   ]);
   return [...new Set(penuh.flatMap((t) => peringatanSaldo(t, s.saldoAwal, after, s.akun)))];
 }
@@ -343,90 +360,168 @@ async function mulaiBayar(c: Context<AppEnv>) {
   return { uid, s, hari: todayWib(c.var.clock) };
 }
 
-function responsDetail(u: U, cicilan: C[], hari: string, peringatan: string[]) {
-  return { ...detailUtang(u, cicilan, hari), peringatan };
+/** Tanggal bayar tidak boleh sebelum tanggal utang atau pembayaran terakhir, supaya urutan pembayaran = urutan tanggal. */
+function cekTanggal(u: U, buku: Buku, tanggal: string) {
+  if (tanggal < (u.tanggal ?? "")) throw validationError({ tanggal: ["Tanggal bayar tidak boleh sebelum tanggal utang."] });
+  const terakhir = buku.pembayaran.at(-1)?.tanggal ?? "";
+  if (tanggal < terakhir) throw validationError({ tanggal: [`Tanggal bayar tidak boleh sebelum pembayaran terakhir (${terakhir}).`] });
 }
 
-/** Bayar cicilan berikutnya: transaksi pokok + (kalau ada) transaksi bunga, atomik. Wajib berurutan. */
-utang.post("/cicilan/:id/bayar", jsonBody(bayarBody), async (c) => {
-  const body = c.req.valid("json");
-  const { uid, s, hari } = await mulaiBayar(c);
-  const cc = findOwned(s.cicilan, c.req.param("id"), uid).data;
-  const u = findOwned(s.utang, cc.utang_id, uid).data;
-  if (cc.status === "lunas") throw new AppError(409, "Cicilan ini sudah lunas.");
-  const semua = cicilanDari(s.cicilan, u.id);
-  const berikut = semua.find((x) => x.status === "menunggu");
-  if (berikut && berikut.id !== cc.id) throw new AppError(409, `Bayar cicilan ke-${berikut.no_urut} dulu.`);
+interface Rencana {
+  jenis: "cicilan" | "bebas" | "lunasi";
+  tanggal: string;
+  akunId: string;
+  /** Pokok pembayaran bebas (tanpa alokasi). */
+  pokokBebas?: number;
+  alokasi: Alokasi[];
+  /** Cicilan yang bunga tagihannya diubah (lunasi dipercepat). */
+  cicilanUbah?: C[];
+}
 
-  const tanggal = body.tanggal ?? hari;
-  const p = pembuatTransaksi(s, uid, c.var.clock, u, body.akunId, tanggal);
-  const urutan = `(${cc.no_urut}/${semua.length})`;
-  const lunas = {
-    status: "lunas",
-    tanggal_bayar: tanggal,
-    akun_id: body.akunId,
-    transaksi_pokok_id: p.buat(p.kode.pokok, cc.pokok ?? 0, deskripsiBayar(u, "pokok", urutan)),
-    transaksi_bunga_id: p.buat(p.kode.bunga, cc.bunga ?? 0, deskripsiBayar(u, "bunga", urutan)),
-  };
-  const baru = updatedRow("UtangCicilan", cc, lunas, uid, c.var.clock);
-  const peringatan = await simpanPembayaran(c, s, uid, p, [], [{ jenis: "update", tabel: "UtangCicilan", baris: baru }]);
-  return c.json(responsDetail(u, semua.map((x) => (x.id === cc.id ? baru : x)), hari, peringatan), 201);
-});
+/** Simpan satu pembayaran beserta alokasi dan transaksinya, lalu kembalikan detail utang terbaru. */
+async function catatPembayaran(c: Context<AppEnv>, s: Isi, uid: string, hari: string, u: U, buku: Buku, r: Rencana) {
+  const clock = c.var.clock;
+  const pokok = r.pokokBebas ?? r.alokasi.reduce((n, a) => n + a.pokok, 0);
+  const bunga = r.alokasi.reduce((n, a) => n + a.bunga, 0);
+  const nomor = alokasiDto(buku, r.alokasi).map((a) => a.noUrut);
+  const total = buku.cicilan.length;
+  const urutan = !nomor.length ? "" : nomor.length === 1 ? `(${nomor[0]}/${total})` : `(cicilan ${nomor[0]}–${nomor.at(-1)}/${total})`;
+  const kode = kodeArus(u.arah);
+  const p = pembuatTransaksi(s, uid, clock, r.akunId, r.tanggal);
 
-/**
- * Batalkan pembayaran: hanya yang terakhir (urut mundur). Transaksi pokok & bunga dihapus.
- * Cicilan terjadwal kembali `menunggu` dengan bunga sesuai jadwal; pembayaran bebas dihapus barisnya.
- */
-utang.delete("/cicilan/:id/bayar", async (c) => {
-  const { uid, s, hari } = await mulaiBayar(c);
-  const cc = findOwned(s.cicilan, c.req.param("id"), uid).data;
-  const u = findOwned(s.utang, cc.utang_id, uid).data;
-  if (cc.status !== "lunas") throw new AppError(409, "Cicilan ini belum dibayar.");
-  const semua = cicilanDari(s.cicilan, u.id);
-  const terakhir = semua.filter((x) => x.status === "lunas").at(-1);
-  if (terakhir && terakhir.id !== cc.id) throw new AppError(409, `Batalkan pembayaran mulai dari yang terakhir (ke-${terakhir.no_urut}).`);
-
-  const hapus = s.transaksi.map((r) => r.data).filter((t) => t.id === cc.transaksi_pokok_id || t.id === cc.transaksi_bunga_id);
-  const bercicilan = (u.tenor_bulan ?? 0) > 0;
-  const kembali = updatedRow(
-    "UtangCicilan",
-    cc,
-    { status: "menunggu", bunga: cc.bunga_jadwal, tanggal_bayar: null, akun_id: "", transaksi_pokok_id: "", transaksi_bunga_id: "" },
-    uid,
-    c.var.clock,
-  );
-  const p = pembuatTransaksi(s, uid, c.var.clock, u, cc.akun_id, u.tanggal ?? "");
-  await simpanPembayaran(c, s, uid, p, hapus, [
-    bercicilan ? { jenis: "update", tabel: "UtangCicilan", baris: kembali } : { jenis: "delete", tabel: "UtangCicilan", id: cc.id },
-  ]);
-  const sisa = bercicilan ? semua.map((x) => (x.id === cc.id ? kembali : x)) : semua.filter((x) => x.id !== cc.id);
-  return c.json(responsDetail(u, sisa, hari, []));
-});
-
-/** Baris pembayaran bebas (utang tanpa cicilan): langsung lunas, tanpa bunga & jatuh tempo. */
-function barisBebas(s: Isi, u: U, uid: string, clock: Clock, nominal: number, tanggal: string, akunId: string, pokokId: string) {
-  const noUrut = Math.max(0, ...cicilanDari(s.cicilan, u.id).map((x) => x.no_urut ?? 0)) + 1;
-  return newRow(
-    "UtangCicilan",
+  const id = newId("UtangPembayaran", s.pembayaran);
+  const baris = newRow(
+    "UtangPembayaran",
     {
-      id: newId("UtangCicilan", s.cicilan),
+      id,
       user_id: uid,
       utang_id: u.id,
-      no_urut: noUrut,
-      jatuh_tempo: null,
-      pokok: nominal,
-      bunga: 0,
-      bunga_jadwal: 0,
-      status: "lunas",
-      tanggal_bayar: tanggal,
-      akun_id: akunId,
-      transaksi_pokok_id: pokokId,
-      transaksi_bunga_id: "",
+      jenis: r.jenis,
+      tanggal: r.tanggal,
+      akun_id: r.akunId,
+      nominal: pokok + bunga,
+      pokok,
+      bunga,
+      transaksi_pokok_id: p.buat(kode.pokok, pokok, deskripsiBayar(u, "pokok", urutan)),
+      transaksi_bunga_id: p.buat(kode.bunga, bunga, deskripsiBayar(u, "bunga", urutan)),
     },
     uid,
     clock,
   );
+  const ids = idBaru("UtangPembayaranAlokasi", s.alokasi, r.alokasi.length);
+  const alokasi = r.alokasi.map((a, i) =>
+    newRow("UtangPembayaranAlokasi", { id: ids[i]!, user_id: uid, pembayaran_id: id, cicilan_id: a.cicilanId, pokok: a.pokok, bunga: a.bunga }, uid, clock),
+  );
+  const ubah = r.cicilanUbah ?? [];
+
+  const peringatan = await simpanPembayaran(c, s, uid, p.baru, [], [
+    ...ubah.map((x) => ({ jenis: "update", tabel: "UtangCicilan", baris: x }) as Operasi),
+    { jenis: "insert", tabel: "UtangPembayaran", baris: [baris] },
+    ...(alokasi.length ? [{ jenis: "insert", tabel: "UtangPembayaranAlokasi", baris: alokasi } as Operasi] : []),
+  ]);
+  const sesudah = susunBuku(
+    {
+      cicilan: s.cicilan.map((row) => ({ data: ubah.find((x) => x.id === row.data.id) ?? row.data })),
+      pembayaran: [...s.pembayaran, { data: baris }],
+      alokasi: [...s.alokasi, ...alokasi.map((data) => ({ data }))],
+    },
+    u.id,
+  );
+  return { ...detailUtang(u, sesudah, hari), peringatan };
 }
+
+/** Cicilan yang boleh dibayar sekarang + alokasi `nominal` (kosong = sisa tagihannya). Dipakai bayar dan pratinjau. */
+function rencanaBayarCicilan(s: TabelBayar & { utang: Row<"Utang">[] }, uid: string, cicilanId: string, nominal?: number | null) {
+  const cc = findOwned(s.cicilan, cicilanId, uid).data;
+  const u = findOwned(s.utang, cc.utang_id, uid).data;
+  const buku = susunBuku(s, u.id);
+  const belum = buku.cicilan.filter((x) => x.status !== "lunas");
+  if (!belum.some((x) => x.id === cc.id)) throw new AppError(409, "Cicilan ini sudah lunas.");
+  const berjalan = belum[0]!;
+  if (berjalan.id !== cc.id) throw new AppError(409, `Bayar cicilan ke-${berjalan.noUrut} dulu.`);
+  const hasil = alokasiBayar(belum, nominal ?? berjalan.sisaTagihan);
+  if ("error" in hasil) throw new AppError(422, hasil.error, { nominal: [hasil.error] });
+  return { u, buku, alokasi: hasil.alokasi };
+}
+
+/** Bayar cicilan berjalan dengan nominal bebas: sebagian, pas, atau lebih (memotong pokok cicilan berikutnya). */
+utang.post("/cicilan/:id/bayar", jsonBody(bayarCicilanBody), async (c) => {
+  const body = c.req.valid("json");
+  const { uid, s, hari } = await mulaiBayar(c);
+  const { u, buku, alokasi } = rencanaBayarCicilan(s, uid, c.req.param("id"), body.nominal);
+  const tanggal = body.tanggal ?? hari;
+  cekTanggal(u, buku, tanggal);
+  return c.json(await catatPembayaran(c, s, uid, hari, u, buku, { jenis: "cicilan", tanggal, akunId: body.akunId, alokasi }), 201);
+});
+
+/** Hasil seandainya dibayar, tanpa menyimpan. Error sama dengan bayar. */
+utang.post("/cicilan/:id/pratinjau-bayar", jsonBody(pratinjauBayarBody), async (c) => {
+  const body = c.req.valid("json");
+  const { user, data } = await loadSession(c, ["Utang", "UtangCicilan", "UtangPembayaran", "UtangPembayaranAlokasi"]);
+  const s = { utang: rowsOf(data, "Utang"), ...tabelBayar(data) };
+  const { u, buku, alokasi } = rencanaBayarCicilan(s, user.data.id, c.req.param("id"), body.nominal);
+  const hari = todayWib(c.var.clock);
+  const semu = { id: "", user_id: user.data.id, utang_id: u.id, tanggal: hari } as P;
+  const sesudah = susunBuku(
+    {
+      cicilan: s.cicilan,
+      pembayaran: [...s.pembayaran, { data: semu }],
+      alokasi: [...s.alokasi, ...alokasi.map((a) => ({ data: { pembayaran_id: "", cicilan_id: a.cicilanId, pokok: a.pokok, bunga: a.bunga } as A }))],
+    },
+    u.id,
+  );
+  return c.json({ alokasi: alokasiDto(buku, alokasi), cicilan: sesudah.cicilan.map(cicilanDto) });
+});
+
+/**
+ * Batalkan pembayaran terakhir: pembayaran, alokasi, dan transaksinya dihapus; bunga tagihan yang diturunkan
+ * (lunasi dipercepat) kembali ke jadwal.
+ */
+async function batalkan(c: Context<AppEnv>, s: Isi, uid: string, hari: string, u: U, pembayaranId: string) {
+  const buku = susunBuku(s, u.id);
+  const p = buku.pembayaran.at(-1);
+  if (!p || p.id !== pembayaranId) throw new AppError(409, "Batalkan pembayaran mulai dari yang terakhir.");
+  const alokasi = buku.alokasi.filter((a) => a.pembayaran_id === p.id);
+  const kena = new Set(alokasi.map((a) => a.cicilan_id));
+  const kembali = cicilanDari(s.cicilan, u.id)
+    .filter((x) => kena.has(x.id) && x.bunga !== x.bunga_jadwal)
+    .map((x) => updatedRow("UtangCicilan", x, { bunga: x.bunga_jadwal }, uid, c.var.clock));
+  const hapus = s.transaksi.map((r) => r.data).filter((t) => t.id === p.transaksi_pokok_id || t.id === p.transaksi_bunga_id);
+
+  await simpanPembayaran(c, s, uid, [], hapus, [
+    ...kembali.map((x) => ({ jenis: "update", tabel: "UtangCicilan", baris: x }) as Operasi),
+    ...alokasi.map((a) => ({ jenis: "delete", tabel: "UtangPembayaranAlokasi", id: a.id }) as Operasi),
+    { jenis: "delete", tabel: "UtangPembayaran", id: p.id },
+  ]);
+  const sesudah = susunBuku(
+    {
+      cicilan: s.cicilan.map((row) => ({ data: kembali.find((x) => x.id === row.data.id) ?? row.data })),
+      pembayaran: s.pembayaran.filter((r) => r.data.id !== p.id),
+      alokasi: s.alokasi.filter((r) => r.data.pembayaran_id !== p.id),
+    },
+    u.id,
+  );
+  return { ...detailUtang(u, sesudah, hari), peringatan: [] };
+}
+
+utang.delete("/pembayaran/:id", async (c) => {
+  const { uid, s, hari } = await mulaiBayar(c);
+  const p = findOwned(s.pembayaran, c.req.param("id"), uid).data;
+  const u = findOwned(s.utang, p.utang_id, uid).data;
+  return c.json(await batalkan(c, s, uid, hari, u, p.id));
+});
+
+/** Alias untuk klien lama: batalkan pembayaran terakhir yang menyentuh cicilan ini (harus pembayaran terakhir utang). */
+utang.delete("/cicilan/:id/bayar", async (c) => {
+  const { uid, s, hari } = await mulaiBayar(c);
+  const cc = findOwned(s.cicilan, c.req.param("id"), uid).data;
+  const u = findOwned(s.utang, cc.utang_id, uid).data;
+  const buku = susunBuku(s, u.id);
+  const kena = new Set(buku.alokasi.filter((a) => a.cicilan_id === cc.id).map((a) => a.pembayaran_id));
+  const p = buku.pembayaran.filter((x) => kena.has(x.id)).at(-1);
+  if (!p) throw new AppError(409, "Cicilan ini belum dibayar.");
+  return c.json(await batalkan(c, s, uid, hari, u, p.id));
+});
 
 const bebasSaja = (u: U) => {
   if ((u.tenor_bulan ?? 0) > 0) throw new AppError(409, "Utang bercicilan dibayar lewat cicilan.");
@@ -438,61 +533,42 @@ utang.post("/:id/bayar", jsonBody(bayarBebasBody), async (c) => {
   const { uid, s, hari } = await mulaiBayar(c);
   const u = findOwned(s.utang, c.req.param("id"), uid).data;
   bebasSaja(u);
-  const lama = cicilanDari(s.cicilan, u.id);
-  const { sisa } = sisaUtang(u, lama);
+  const buku = susunBuku(s, u.id);
+  const { sisa } = sisaUtang(u, buku);
   if (body.nominal > sisa) {
     const pesan = `Nominal melebihi sisa utang ${formatRupiah(sisa)}.`;
     throw new AppError(422, pesan, { nominal: [pesan] });
   }
   const tanggal = body.tanggal ?? hari;
-  const p = pembuatTransaksi(s, uid, c.var.clock, u, body.akunId, tanggal);
-  const baris = barisBebas(s, u, uid, c.var.clock, body.nominal, tanggal, body.akunId, p.buat(p.kode.pokok, body.nominal, deskripsiBayar(u, "pokok")));
-  const peringatan = await simpanPembayaran(c, s, uid, p, [], [{ jenis: "insert", tabel: "UtangCicilan", baris: [baris] }]);
-  return c.json(responsDetail(u, [...lama, baris], hari, peringatan), 201);
+  cekTanggal(u, buku, tanggal);
+  const rencana: Rencana = { jenis: "bebas", tanggal, akunId: body.akunId, pokokBebas: body.nominal, alokasi: [] };
+  return c.json(await catatPembayaran(c, s, uid, hari, u, buku, rencana), 201);
 });
 
 /**
- * Lunasi dipercepat: semua cicilan menunggu jadi lunas dengan pokok penuh. Bunga hanya dibayar untuk cicilan yang
- * jatuh tempo ≤ tanggal pelunasan; cicilan mendatang `bunga = 0` (bunga_jadwal tetap). Utang tanpa cicilan: bayar seluruh sisa.
+ * Lunasi dipercepat: satu pembayaran yang mengalokasikan seluruh sisa pokok. Sisa bunga hanya untuk cicilan yang
+ * jatuh tempo ≤ tanggal pelunasan; bunga tagihan cicilan mendatang diturunkan ke yang sudah dibayar (biasanya 0),
+ * `bunga_jadwal` tetap. Utang tanpa cicilan: bayar seluruh sisa.
  */
 utang.post("/:id/lunasi", jsonBody(bayarBody), async (c) => {
   const body = c.req.valid("json");
   const { uid, s, hari } = await mulaiBayar(c);
   const u = findOwned(s.utang, c.req.param("id"), uid).data;
-  const lama = cicilanDari(s.cicilan, u.id);
-  const { sisa } = sisaUtang(u, lama);
-  if (sisa <= 0) throw new AppError(409, "Utang sudah lunas.");
+  const buku = susunBuku(s, u.id);
+  if (statusUtang(u, buku, hari) === "lunas") throw new AppError(409, "Utang sudah lunas.");
   const tanggal = body.tanggal ?? hari;
-  const p = pembuatTransaksi(s, uid, c.var.clock, u, body.akunId, tanggal);
+  cekTanggal(u, buku, tanggal);
 
-  if ((u.tenor_bulan ?? 0) === 0) {
-    const baris = barisBebas(s, u, uid, c.var.clock, sisa, tanggal, body.akunId, p.buat(p.kode.pokok, sisa, deskripsiBayar(u, "pokok")));
-    const peringatan = await simpanPembayaran(c, s, uid, p, [], [{ jenis: "insert", tabel: "UtangCicilan", baris: [baris] }]);
-    return c.json(responsDetail(u, [...lama, baris], hari, peringatan));
+  const rencana: Rencana = { jenis: "lunasi", tanggal, akunId: body.akunId, alokasi: [], cicilanUbah: [] };
+  if ((u.tenor_bulan ?? 0) === 0) rencana.pokokBebas = sisaUtang(u, buku).sisa;
+  for (const k of buku.cicilan) {
+    if (k.status === "lunas") continue;
+    const jatuh = !!k.jatuhTempo && k.jatuhTempo <= tanggal;
+    rencana.alokasi.push({ cicilanId: k.id, pokok: k.pokok - k.terbayarPokok, bunga: jatuh ? k.bunga - k.terbayarBunga : 0 });
+    if (!jatuh && k.bunga !== k.terbayarBunga) {
+      const baris = findOwned(s.cicilan, k.id, uid).data;
+      rencana.cicilanUbah!.push(updatedRow("UtangCicilan", baris, { bunga: k.terbayarBunga }, uid, c.var.clock));
+    }
   }
-
-  const ops: Operasi[] = [];
-  const hasil = lama.map((cc) => {
-    if (cc.status === "lunas") return cc;
-    const urutan = `(${cc.no_urut}/${lama.length})`;
-    const bunga = cc.jatuh_tempo && cc.jatuh_tempo <= tanggal ? (cc.bunga ?? 0) : 0;
-    const baru = updatedRow(
-      "UtangCicilan",
-      cc,
-      {
-        status: "lunas",
-        bunga,
-        tanggal_bayar: tanggal,
-        akun_id: body.akunId,
-        transaksi_pokok_id: p.buat(p.kode.pokok, cc.pokok ?? 0, deskripsiBayar(u, "pokok", urutan)),
-        transaksi_bunga_id: p.buat(p.kode.bunga, bunga, deskripsiBayar(u, "bunga", urutan)),
-      },
-      uid,
-      c.var.clock,
-    );
-    ops.push({ jenis: "update", tabel: "UtangCicilan", baris: baru });
-    return baru;
-  });
-  const peringatan = await simpanPembayaran(c, s, uid, p, [], ops);
-  return c.json(responsDetail(u, hasil, hari, peringatan));
+  return c.json(await catatPembayaran(c, s, uid, hari, u, buku, rencana));
 });

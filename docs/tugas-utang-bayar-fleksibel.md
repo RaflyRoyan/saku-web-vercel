@@ -1,6 +1,6 @@
 # Tugas: Bayar cicilan utang dengan nominal bebas (lebih bayar & bayar sebagian)
 
-Status: **belum dikerjakan**. Dikerjakan di backend + web dulu; mobile menyusul lewat `docs/prompt-mobile-utang-bayar.md`
+Status: **backend selesai** (30 Nov 2026). Halaman web Utang belum ada, dirancang terpisah. Rencana awal: backend + web dulu; mobile menyusul lewat `docs/prompt-mobile-utang-bayar.md`
 (ditulis setelah backend selesai).
 
 ## Konteks

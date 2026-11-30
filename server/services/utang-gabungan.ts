@@ -3,11 +3,10 @@
 import type { Row } from "../repositories/rows.js";
 import { selisihHari, type StatusPengingat } from "./berulang.js";
 import { saldoTrip, saranTransfer, type TripIsi } from "./trip.js";
-import { cicilanDari, itemManual, sisaUtang, type ItemUtang } from "./utang.js";
+import { itemManual, sisaUtang, statusUtang, susunBuku, type ItemUtang, type TabelBayar } from "./utang.js";
 
-export interface IsiGabungan extends TripIsi {
+export interface IsiGabungan extends TripIsi, TabelBayar {
   utang: Row<"Utang">[];
-  cicilan: Row<"UtangCicilan">[];
   splitBill: Row<"SplitBill">[];
   splitPeserta: Row<"SplitPeserta">[];
   tagihan: Row<"TagihanQris">[];
@@ -21,7 +20,7 @@ export function daftarGabungan(isi: IsiGabungan, uid: string, hari: string): Ite
   const hasil: ItemUtang[] = [];
 
   for (const { data: u } of isi.utang) {
-    if (u.user_id === uid) hasil.push(itemManual(u, cicilanDari(isi.cicilan, u.id), hari));
+    if (u.user_id === uid) hasil.push(itemManual(u, susunBuku(isi, u.id), hari));
   }
 
   // Split: peserta lain yang belum lunas berutang ke saya
@@ -122,18 +121,17 @@ export interface PengingatUtang {
 }
 
 /**
- * Pengingat utang manual yang tidak diarsipkan: cicilan menunggu terdekat (atau jatuh tempo utang tanpa cicilan)
+ * Pengingat utang manual yang tidak diarsipkan: cicilan belum lunas terdekat (nominal = sisa tagihannya) (atau jatuh tempo utang tanpa cicilan)
  * yang masuk jendela `ingatkan_h_min` atau sudah terlewat. Urut jatuh tempo.
  */
-export function pengingatUtang(isi: Pick<IsiGabungan, "utang" | "cicilan">, uid: string, hari: string): PengingatUtang[] {
+export function pengingatUtang(isi: Pick<IsiGabungan, "utang"> & TabelBayar, uid: string, hari: string): PengingatUtang[] {
   const hasil: PengingatUtang[] = [];
   for (const { data: u } of isi.utang) {
     if (u.user_id !== uid || !u.aktif) continue;
-    const cicilan = cicilanDari(isi.cicilan, u.id);
-    const { sisa } = sisaUtang(u, cicilan);
-    if (sisa <= 0) continue;
-    const berikut = (u.tenor_bulan ?? 0) > 0 ? cicilan.find((c) => c.status === "menunggu") : undefined;
-    const jatuhTempo = berikut ? berikut.jatuh_tempo : u.jatuh_tempo;
+    const buku = susunBuku(isi, u.id);
+    if (statusUtang(u, buku, hari) === "lunas") continue;
+    const berikut = (u.tenor_bulan ?? 0) > 0 ? buku.cicilan.find((c) => c.status !== "lunas") : undefined;
+    const jatuhTempo = berikut ? berikut.jatuhTempo : u.jatuh_tempo;
     if (!jatuhTempo) continue;
     const sisaHari = selisihHari(hari, jatuhTempo);
     if (sisaHari > (u.ingatkan_h_min ?? 3)) continue;
@@ -143,8 +141,8 @@ export function pengingatUtang(isi: Pick<IsiGabungan, "utang" | "cicilan">, uid:
       jatuhTempo,
       status: sisaHari > 0 ? "akan_datang" : sisaHari === 0 ? "hari_ini" : "terlambat",
       sisaHari,
-      nominal: berikut ? (berikut.pokok ?? 0) + (berikut.bunga ?? 0) : sisa,
-      utang: itemManual(u, cicilan, hari),
+      nominal: berikut ? berikut.sisaTagihan : sisaUtang(u, buku).sisa,
+      utang: itemManual(u, buku, hari),
     });
   }
   return hasil.sort((a, b) => a.jatuhTempo.localeCompare(b.jatuhTempo));

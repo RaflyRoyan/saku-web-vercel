@@ -13,7 +13,8 @@ describe("bayar cicilan", () => {
     expect(res.status).toBe(201);
     expect(res.body.cicilanLunas).toBe(1);
     expect(res.body.terbayar).toBe(c1.pokok);
-    expect(res.body.cicilan[0]).toMatchObject({ status: "lunas", tanggalBayar: "2026-10-30", akunId: akun.BCA });
+    expect(res.body.cicilan[0]).toMatchObject({ status: "lunas", tanggalBayar: "2026-10-30" });
+    expect(res.body.pembayaran[0]).toMatchObject({ akunId: akun.BCA, jenis: "cicilan" });
 
     const semua = await trx();
     expect(semua).toHaveLength(2);
@@ -112,21 +113,22 @@ describe("bayar bebas & lunasi", () => {
     const a = await budi.post(`/utang/${id}/bayar`, { nominal: 100_000, akunId: akun.BCA });
     expect(a.status).toBe(201);
     expect(a.body).toMatchObject({ terbayar: 100_000, sisa: 200_000, status: "aktif" });
-    expect(a.body.cicilan).toHaveLength(1);
-    expect(a.body.cicilan[0]).toMatchObject({ pokok: 100_000, bunga: 0, status: "lunas", jatuhTempo: null });
+    expect(a.body.cicilan).toEqual([]);
+    expect(a.body.pembayaran).toHaveLength(1);
+    expect(a.body.pembayaran[0]).toMatchObject({ jenis: "bebas", pokok: 100_000, bunga: 0, alokasi: [] });
     expect((await trx())[0]).toMatchObject({ kodeSistem: "UTANG_BAYAR", nominal: 100_000, deskripsi: "Bayar utang Andi" });
 
     const b = await budi.post(`/utang/${id}/bayar`, { nominal: 200_000, akunId: akun.BCA });
     expect(b.body).toMatchObject({ sisa: 0, status: "lunas" });
     expect((await budi.post(`/utang/${id}/bayar`, { nominal: 1, akunId: akun.BCA })).status).toBe(422);
 
-    const batal = await budi.del(`/utang/cicilan/${b.body.cicilan[1].id}/bayar`);
+    const batal = await budi.del(`/utang/pembayaran/${b.body.pembayaran[1].id}`);
     expect(batal.status).toBe(200);
     expect(batal.body).toMatchObject({ sisa: 200_000, status: "aktif" });
-    expect(batal.body.cicilan).toHaveLength(1);
+    expect(batal.body.pembayaran).toHaveLength(1);
     expect(await trx()).toHaveLength(1);
     // Pembayaran pertama bukan yang terakhir lagi? Sekarang ia satu-satunya, jadi boleh
-    expect((await budi.del(`/utang/cicilan/${batal.body.cicilan[0].id}/bayar`)).status).toBe(200);
+    expect((await budi.del(`/utang/pembayaran/${batal.body.pembayaran[0].id}`)).status).toBe(200);
     expect(await trx()).toHaveLength(0);
   });
 
@@ -147,8 +149,8 @@ describe("bayar bebas & lunasi", () => {
     expect(cicilan.map((c) => c.bunga)).toEqual([12_000, 12_000, 0, 0, 0, 0]);
     expect(cicilan.map((c) => (c as Cicilan & { bungaJadwal: number }).bungaJadwal)).toEqual(Array(6).fill(12_000));
     const semua = await trx();
-    expect(semua.filter((t) => t.kodeSistem === "PIUTANG_TERIMA")).toHaveLength(6);
-    expect(semua.filter((t) => t.kodeSistem === "BUNGA_PIUTANG")).toHaveLength(2);
+    expect(semua.filter((t) => t.kodeSistem === "PIUTANG_TERIMA").map((t) => t.nominal)).toEqual([1_200_000]);
+    expect(semua.filter((t) => t.kodeSistem === "BUNGA_PIUTANG").map((t) => t.nominal)).toEqual([24_000]);
     expect((await budi.post(`/utang/${r.body.id}/lunasi`, { tanggal: "2026-10-30", akunId: akun.BCA })).status).toBe(409);
   });
 
@@ -176,7 +178,7 @@ describe("bayar bebas & lunasi", () => {
     const res = await budi.post(`/utang/${r.body.id}/lunasi`, { tanggal: "2026-10-30", akunId: akun.BCA });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ sisa: 0, status: "lunas", terbayar: 300_000 });
-    expect(res.body.cicilan).toHaveLength(2);
+    expect(res.body.pembayaran.map((p: { jenis: string; pokok: number }) => [p.jenis, p.pokok])).toEqual([["bebas", 100_000], ["lunasi", 200_000]]);
   });
 });
 

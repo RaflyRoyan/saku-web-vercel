@@ -281,7 +281,7 @@ export const SCHEMA = {
     ["transaksi_id", "teks"],
     ...AUDIT,
   ],
-  // Utang & piutang. Sisa & status diturunkan dari UtangCicilan, tidak disimpan.
+  // Utang & piutang. Sisa & status diturunkan dari cicilan dan pembayaran, tidak disimpan.
   Utang: [
     ["id", "teks"],
     ["user_id", "teks"],
@@ -311,11 +311,31 @@ export const SCHEMA = {
     ["pokok", "angka"],
     ["bunga", "angka"],
     ["bunga_jadwal", "angka"],
-    ["status", "teks"],
-    ["tanggal_bayar", "tanggal"],
+    ...AUDIT,
+  ],
+  // Satu pembayaran: paling banyak satu transaksi pokok + satu bunga. Urutan pembayaran = urutan insert.
+  UtangPembayaran: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["utang_id", "teks"],
+    ["jenis", "teks"],
+    ["tanggal", "tanggal"],
     ["akun_id", "teks"],
+    ["nominal", "angka"],
+    ["pokok", "angka"],
+    ["bunga", "angka"],
     ["transaksi_pokok_id", "teks"],
     ["transaksi_bunga_id", "teks"],
+    ...AUDIT,
+  ],
+  // Bagian satu pembayaran yang masuk ke satu cicilan
+  UtangPembayaranAlokasi: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["pembayaran_id", "teks"],
+    ["cicilan_id", "teks"],
+    ["pokok", "angka"],
+    ["bunga", "angka"],
     ...AUDIT,
   ],
 } as const satisfies Record<string, readonly Kolom[]>;
@@ -363,6 +383,8 @@ export const ID_PREFIX = {
   TripBayar: "TY",
   Utang: "UT",
   UtangCicilan: "UC",
+  UtangPembayaran: "UP",
+  UtangPembayaranAlokasi: "UA",
   TargetTabungan: "TT",
 } as const satisfies Partial<Record<NamaTabel, string>>;
 
