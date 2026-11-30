@@ -183,3 +183,38 @@ export function assertBukanTrip(t: T, trip: Row<"Trip">[], nota: Row<"TripNota">
   const nama = trip.find((r) => r.data.id === tripId)?.data.nama ?? "";
   throw new AppError(409, `Transaksi ini bagian dari trip ${nama}. Ubah lewat halaman Trip.`);
 }
+
+/** Tabel trip yang dibutuhkan untuk menghitung saldo & saran transfer. */
+export interface TripIsi {
+  peserta: Row<"TripPeserta">[];
+  nota: Row<"TripNota">[];
+  item: Row<"TripItem">[];
+  bayar: Row<"TripBayar">[];
+}
+
+const urutan = (a: { data: { urutan: number | null } }, b: { data: { urutan: number | null } }) => (a.data.urutan ?? 0) - (b.data.urutan ?? 0);
+const idsPeserta = (csv: string) => csv.split(",").filter(Boolean);
+
+/** Peserta satu trip, urut tampil. */
+export const pesertaTrip = (s: Pick<TripIsi, "peserta">, tripId: string) => s.peserta.filter((r) => r.data.trip_id === tripId).sort(urutan).map((r) => r.data);
+
+export function notaHitung(s: Pick<TripIsi, "item">, n: Row<"TripNota">["data"]): NotaHitung {
+  return {
+    pembayarId: n.pembayar_id,
+    pajak: n.pajak ?? 0,
+    servis: n.servis ?? 0,
+    diskon: n.diskon ?? 0,
+    items: s.item
+      .filter((r) => r.data.nota_id === n.id)
+      .sort(urutan)
+      .map((r) => ({ harga: r.data.harga ?? 0, peserta: idsPeserta(r.data.peserta) })),
+  };
+}
+
+/** Saldo tiap peserta satu trip dari semua nota dan pelunasan yang tercatat. */
+export function saldoTrip(s: TripIsi, t: { id: string }): SaldoPeserta[] {
+  const ids = pesertaTrip(s, t.id).map((p) => p.id);
+  const bayar = s.bayar.filter((r) => r.data.trip_id === t.id).map((r) => ({ dariId: r.data.dari_id, keId: r.data.ke_id, nominal: r.data.nominal ?? 0 }));
+  const nota = s.nota.filter((r) => r.data.trip_id === t.id).sort(urutan).map((r) => notaHitung(s, r.data));
+  return hitungSaldo(ids, nota, bayar);
+}

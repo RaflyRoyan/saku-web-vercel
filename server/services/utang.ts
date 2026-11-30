@@ -247,6 +247,8 @@ export interface ItemUtang {
   tenorBulan: number;
   cicilanLunas: number;
   cicilanTotal: number;
+  /** false = diarsipkan (hanya manual). */
+  aktif: boolean;
   rujukan: { tipe: string; id: string };
 }
 
@@ -267,6 +269,7 @@ export function itemManual(u: U, cicilan: readonly C[], hari: string): ItemUtang
     tenorBulan: u.tenor_bulan ?? 0,
     cicilanLunas: bercicilan ? cicilan.filter((c) => c.status === "lunas").length : 0,
     cicilanTotal: bercicilan ? cicilan.length : 0,
+    aktif: u.aktif,
     rujukan: { tipe: "manual", id: u.id },
   };
 }
@@ -298,7 +301,6 @@ export function detailUtang(u: U, cicilan: readonly C[], hari: string) {
     catatSaldo: u.catat_saldo,
     akunId: u.akun_id || null,
     transaksiId: u.transaksi_id || null,
-    aktif: u.aktif,
     cicilan: cicilan.map(cicilanDto),
   };
 }

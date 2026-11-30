@@ -9,9 +9,11 @@ import { hitungRingkasan } from "../services/ringkasan.js";
 import { periodeAktif } from "../services/saldo.js";
 import { totalTabungan } from "../services/tabungan.js";
 import { transaksiMapper, urutTransaksi } from "../services/transaksi.js";
+import { ringkasanUtang } from "../services/utang-gabungan.js";
 import { pengingatDto } from "./berulang.js";
+import { isiGabungan } from "./utang.js";
 
-const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Berulang", "BerulangLewati", "Anggaran"] as const;
+const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Berulang", "BerulangLewati", "Anggaran", "Utang", "UtangCicilan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
 
 export const dashboard = new Hono<AppEnv>();
 
@@ -42,6 +44,7 @@ dashboard.get("/", async (c) => {
     anggaran: aktif ? hitungAnggaran(aktif.data.id, uid, rowsOf(data, "Anggaran"), s.kategori, rowsOf(data, "KelompokKategori"), s.transaksi) : null,
     totalTabungan: totalTabungan(s.tabungan, uid),
     pengingat: pengingatDto(s, uid, todayWib(c.var.clock)),
+    utang: ringkasanUtang(isiGabungan(data), uid, todayWib(c.var.clock)),
     transaksiTerakhir: aktif
       ? s.transaksi
           .map((r) => r.data)

@@ -16,12 +16,12 @@ import {
   bayarBody,
   cekNota,
   cekPeserta,
-  hitungSaldo,
   notaBody,
+  notaHitung,
+  saldoTrip,
   saranTransfer,
   tripBody,
   type NotaBody,
-  type NotaHitung,
 } from "../services/trip.js";
 import type { ID_PREFIX, NamaTabel } from "../db/schema.js";
 import type { DataTabel, Operasi } from "../db/store.js";
@@ -78,22 +78,6 @@ const idsPeserta = (csv: string) => csv.split(",").filter(Boolean);
 
 const deskripsiNota = (trip: string, nota: string) => `Trip ${trip} — ${nota}`;
 const deskripsiBayar = (trip: string, masuk: boolean, nama: string) => `Trip ${trip} — ${masuk ? "dari" : "ke"} ${nama}`;
-
-function notaHitung(s: Isi, n: Nota): NotaHitung {
-  return {
-    pembayarId: n.pembayar_id,
-    pajak: n.pajak ?? 0,
-    servis: n.servis ?? 0,
-    diskon: n.diskon ?? 0,
-    items: itemsOf(s, n.id).map((it) => ({ harga: it.harga ?? 0, peserta: idsPeserta(it.peserta) })),
-  };
-}
-
-function saldoTrip(s: Isi, t: Trip) {
-  const ids = pesertaOf(s, t.id).map((p) => p.id);
-  const bayar = bayarOf(s, t.id).map((b) => ({ dariId: b.dari_id, keId: b.ke_id, nominal: b.nominal ?? 0 }));
-  return hitungSaldo(ids, notaOf(s, t.id).map((n) => notaHitung(s, n)), bayar);
-}
 
 function ringkasBelum(s: Isi, t: Trip) {
   const saran = saranTransfer(saldoTrip(s, t));

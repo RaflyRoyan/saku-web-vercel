@@ -31,6 +31,7 @@ import {
   type U,
   type UtangBody,
 } from "../services/utang.js";
+import { daftarGabungan, filterUtang, pengingatUtang, ringkasanUtang } from "../services/utang-gabungan.js";
 import { hitungJadwal, totalJadwal } from "../services/utang-hitung.js";
 
 const TABEL = ["Akun", "AkunPengguna", "Kategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Utang", "UtangCicilan"] as const;
@@ -86,6 +87,21 @@ function periksa(body: Parameters<typeof cekJadwal>[0] & Partial<UtangBody>) {
   if (Object.keys(errors).length) throw validationError(errors);
 }
 
+export function isiGabungan(data: DataTabel<(typeof TABEL_DAFTAR)[number]>) {
+  return {
+    utang: rowsOf(data, "Utang"),
+    cicilan: rowsOf(data, "UtangCicilan"),
+    splitBill: rowsOf(data, "SplitBill"),
+    splitPeserta: rowsOf(data, "SplitPeserta"),
+    tagihan: rowsOf(data, "TagihanQris"),
+    trip: rowsOf(data, "Trip"),
+    peserta: rowsOf(data, "TripPeserta"),
+    nota: rowsOf(data, "TripNota"),
+    item: rowsOf(data, "TripItem"),
+    bayar: rowsOf(data, "TripBayar"),
+  };
+}
+
 export const utang = new Hono<AppEnv>();
 
 utang.use(requireAuth);
@@ -104,6 +120,36 @@ utang.post("/pratinjau-jadwal", jsonBody(pratinjauBody), async (c) => {
     tglJatuhTempo: body.tglJatuhTempo ?? 1,
   });
   return c.json({ cicilan: jadwal.map((j) => ({ ...j, total: j.pokok + j.bunga })), ...totalJadwal(jadwal) });
+});
+
+const TABEL_DAFTAR = ["Utang", "UtangCicilan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
+
+const ARAH = ["utang", "piutang"];
+const STATUS = ["aktif", "terlambat", "lunas", "semua"];
+const SUMBER = ["manual", "split", "qris", "trip"];
+
+/** Daftar gabungan: utang manual + split, QRIS, trip (read-only, tidak disalin). */
+utang.get("/", async (c) => {
+  const { arah, status, sumber } = c.req.query();
+  const errors: Record<string, string[]> = {};
+  if (arah && !ARAH.includes(arah)) errors.arah = ["Arah harus utang atau piutang."];
+  if (status && !STATUS.includes(status)) errors.status = ["Status harus aktif, terlambat, lunas, atau semua."];
+  if (sumber && !SUMBER.includes(sumber)) errors.sumber = ["Sumber harus manual, split, qris, atau trip."];
+  if (Object.keys(errors).length) throw validationError(errors);
+
+  const { user, data } = await loadSession(c, TABEL_DAFTAR);
+  const uid = user.data.id;
+  const hari = todayWib(c.var.clock);
+  const isi = isiGabungan(data);
+  return c.json({ ringkasan: ringkasanUtang(isi, uid, hari), items: filterUtang(daftarGabungan(isi, uid, hari), { arah, status, sumber }) });
+});
+
+/** Cicilan / jatuh tempo utang manual yang masuk jendela pengingat atau sudah terlambat. */
+utang.get("/pengingat", async (c) => {
+  const tanggal = c.req.query("tanggal");
+  if (tanggal && !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) throw validationError({ tanggal: ["Format tanggal harus yyyy-MM-dd."] });
+  const { user, data } = await loadSession(c, ["Utang", "UtangCicilan"]);
+  return c.json(pengingatUtang({ utang: rowsOf(data, "Utang"), cicilan: rowsOf(data, "UtangCicilan") }, user.data.id, tanggal ?? todayWib(c.var.clock)));
 });
 
 utang.get("/:id", async (c) => {
