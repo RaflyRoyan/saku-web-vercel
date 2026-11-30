@@ -7,6 +7,7 @@ import { pesanBelumDipilih, pilihanAkun } from "./akun-pengguna.js";
 import { addDays, periodeUntukTanggal } from "./periode.js";
 import { labelSchema } from "./label.js";
 import { saldoPerAkun } from "./saldo.js";
+import { KODE_UTANG } from "./utang-kode.js";
 
 const tanggalSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Format tanggal harus yyyy-MM-dd." });
 const MAKS_NOMINAL = 1_000_000_000_000;
@@ -108,6 +109,8 @@ export function resolveTransaksi(
   userId: string,
   clock: Clock,
   current?: T,
+  /** Kode kategori sistem utang yang boleh dipakai (hanya dari route utang). */
+  kodeUtang?: string,
 ): Pick<T, "periode_id" | "tanggal" | "tipe" | "akun_id" | "akun_tujuan_id" | "kategori_id" | "nominal" | "biaya_admin" | "deskripsi"> {
   const errors: FieldErrors = {};
   const err = (field: string, pesan: string) => (errors[field] ??= []).push(pesan);
@@ -142,6 +145,7 @@ export function resolveTransaksi(
     else if (k.tipe !== body.tipe) err("kategoriId", `Kategori ${k.nama} bukan kategori ${body.tipe === "masuk" ? "pemasukan" : "pengeluaran"}.`);
     else if (k.kode_sistem === "TARIK_TABUNGAN") err("kategoriId", "Kategori ini hanya untuk tarik tabungan.");
     else if (k.kode_sistem === "SETOR_TABUNGAN") err("kategoriId", "Kategori ini hanya untuk setor tabungan.");
+    else if (KODE_UTANG.has(k.kode_sistem) && k.kode_sistem !== kodeUtang) err("kategoriId", "Kategori ini hanya untuk menu Utang.");
     else if (!k.aktif && kategoriId !== current?.kategori_id) err("kategoriId", `Kategori ${k.nama} nonaktif dan tidak bisa dipakai.`);
     if (body.biayaAdmin) err("biayaAdmin", "Biaya admin hanya untuk transfer.");
   }

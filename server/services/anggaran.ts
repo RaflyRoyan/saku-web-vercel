@@ -4,6 +4,7 @@ import { formatRupiah } from "../common/format.js";
 import { newId, newRow, type Row } from "../repositories/rows.js";
 import type { Baris } from "../db/schema.js";
 import { kelompokIdDari, LAINNYA, urutKelompok } from "./kelompok.js";
+import { idKategoriKode, KODE_UTANG_POKOK } from "./utang-kode.js";
 
 export type StatusAnggaran = "aman" | "hampir" | "lewat";
 
@@ -60,12 +61,14 @@ export function terpakaiPerKategori(periodeId: string, userId: string, transaksi
   const biayaAdminId = kategori.find((k) => k.data.kode_sistem === "BIAYA_ADMIN")?.data.id ?? "BIAYA_ADMIN";
   // Setor langsung ke tabungan bukan pengeluaran
   const setorId = kategori.find((k) => k.data.kode_sistem === "SETOR_TABUNGAN")?.data.id;
+  // Pokok utang/piutang = arus kas, bukan pengeluaran
+  const pokokUtang = idKategoriKode(kategori, KODE_UTANG_POKOK);
   const map = new Map<string, number>();
   const add = (id: string, n: number) => map.set(id, (map.get(id) ?? 0) + n);
   for (const { data: t } of transaksi) {
     if (t.user_id !== userId || t.periode_id !== periodeId) continue;
     if (t.tipe === "keluar") {
-      if (t.kategori_id !== setorId) add(t.kategori_id, t.nominal ?? 0);
+      if (t.kategori_id !== setorId && !pokokUtang.has(t.kategori_id)) add(t.kategori_id, t.nominal ?? 0);
     } else if (t.tipe === "transfer" && (t.biaya_admin ?? 0) > 0) add(biayaAdminId, t.biaya_admin ?? 0);
   }
   return map;

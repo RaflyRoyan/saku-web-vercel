@@ -268,6 +268,43 @@ export const SCHEMA = {
     ["transaksi_id", "teks"],
     ...AUDIT,
   ],
+  // Utang & piutang. Sisa & status diturunkan dari UtangCicilan, tidak disimpan.
+  Utang: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["arah", "teks"],
+    ["pihak", "teks"],
+    ["tanggal", "tanggal"],
+    ["pokok", "angka"],
+    ["akun_id", "teks"],
+    ["catat_saldo", "boolean"],
+    ["transaksi_id", "teks"],
+    ["metode_bunga", "teks"],
+    ["bunga_bps", "angka"],
+    ["tenor_bulan", "angka"],
+    ["tgl_jatuh_tempo", "angka"],
+    ["jatuh_tempo", "tanggal"],
+    ["ingatkan_h_min", "angka"],
+    ["keterangan", "teks"],
+    ["aktif", "boolean"],
+    ...AUDIT,
+  ],
+  UtangCicilan: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["utang_id", "teks"],
+    ["no_urut", "angka"],
+    ["jatuh_tempo", "tanggal"],
+    ["pokok", "angka"],
+    ["bunga", "angka"],
+    ["bunga_jadwal", "angka"],
+    ["status", "teks"],
+    ["tanggal_bayar", "tanggal"],
+    ["akun_id", "teks"],
+    ["transaksi_pokok_id", "teks"],
+    ["transaksi_bunga_id", "teks"],
+    ...AUDIT,
+  ],
 } as const satisfies Record<string, readonly Kolom[]>;
 
 export type NamaTabel = keyof typeof SCHEMA;
@@ -311,6 +348,8 @@ export const ID_PREFIX = {
   TripNota: "TN",
   TripItem: "TI",
   TripBayar: "TY",
+  Utang: "UT",
+  UtangCicilan: "UC",
 } as const satisfies Partial<Record<NamaTabel, string>>;
 
 interface TipeTs {

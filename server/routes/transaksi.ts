@@ -12,6 +12,7 @@ import { daftarLabel, labelFinal, labelSchema, MAKS_LABEL, ringkasanLabel, samaL
 import { assertBukanSplit } from "../services/split.js";
 import { assertBukanTagihanQris } from "../services/tagihan-qris.js";
 import { assertBukanTrip } from "../services/trip.js";
+import { assertBukanUtang } from "../services/utang-kode.js";
 import { periodeAktif } from "../services/saldo.js";
 import { rencanaSetorTerdampak, simpanSetor } from "../services/tabungan.js";
 import {
@@ -171,6 +172,7 @@ transaksi.put("/:id", jsonBody(transaksiBody), async (c) => {
   const s = parseAll(data);
   const target = findOwned(s.transaksi, c.req.param("id"), uid);
   assertBukanTabungan(target.data, s.kategori);
+  assertBukanUtang(target.data, s.kategori);
   assertBukanSplit(target.data, rowsOf(data, "SplitBill"), rowsOf(data, "SplitPeserta"));
   assertBukanTagihanQris(target.data, rowsOf(data, "TagihanQris"));
   assertBukanTrip(target.data, rowsOf(data, "Trip"), rowsOf(data, "TripNota"), rowsOf(data, "TripBayar"));
@@ -198,6 +200,7 @@ transaksi.delete("/:id", async (c) => {
   const s = parseAll(data);
   const target = findOwned(s.transaksi, c.req.param("id"), uid);
   assertBukanTabungan(target.data, s.kategori);
+  assertBukanUtang(target.data, s.kategori);
   assertBukanSplit(target.data, rowsOf(data, "SplitBill"), rowsOf(data, "SplitPeserta"));
   assertBukanTagihanQris(target.data, rowsOf(data, "TagihanQris"));
   assertBukanTrip(target.data, rowsOf(data, "Trip"), rowsOf(data, "TripNota"), rowsOf(data, "TripBayar"));

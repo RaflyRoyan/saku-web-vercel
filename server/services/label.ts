@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Row } from "../repositories/rows.js";
+import { idKategoriKode, KODE_UTANG_POKOK } from "./utang-kode.js";
 
 type T = Row<"Transaksi">["data"];
 
@@ -45,10 +46,13 @@ export function ringkasanLabel(transaksi: readonly { data: T }[], kategori: read
   const perKategori = new Map<string, number>();
   // Setor langsung ke tabungan bukan pengeluaran
   const setorId = kategori.find((k) => k.data.kode_sistem === "SETOR_TABUNGAN")?.data.id;
+  // Pokok utang/piutang = arus kas, bukan pemasukan/pengeluaran
+  const pokokUtang = idKategoriKode(kategori, KODE_UTANG_POKOK);
   let masuk = 0;
   let keluar = 0;
   for (const t of list) {
     const n = t.nominal ?? 0;
+    if (t.tipe !== "transfer" && pokokUtang.has(t.kategori_id)) continue;
     if (t.tipe === "masuk") masuk += n;
     else if (t.tipe === "keluar" && t.kategori_id !== setorId) {
       keluar += n;

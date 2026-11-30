@@ -82,6 +82,13 @@ const KATEGORI_SISTEM = [
   { kode: "SETOR_TABUNGAN", nama: "Setor Tabungan", tipe: "keluar" },
   // Pelunasan split bill dari peserta lain
   { kode: "PATUNGAN", nama: "Patungan", tipe: "masuk" },
+  // Utang & piutang. Empat pertama = arus kas pokok (tidak masuk ringkasan/anggaran); dua bunga = biaya/pendapatan biasa.
+  { kode: "UTANG_TERIMA", nama: "Terima Pinjaman", tipe: "masuk" },
+  { kode: "UTANG_BAYAR", nama: "Bayar Utang", tipe: "keluar" },
+  { kode: "PIUTANG_BERI", nama: "Beri Pinjaman", tipe: "keluar" },
+  { kode: "PIUTANG_TERIMA", nama: "Terima Pembayaran Piutang", tipe: "masuk" },
+  { kode: "BUNGA_UTANG", nama: "Bunga Utang", tipe: "keluar" },
+  { kode: "BUNGA_PIUTANG", nama: "Bunga Piutang", tipe: "masuk" },
 ] as const;
 
 /**
