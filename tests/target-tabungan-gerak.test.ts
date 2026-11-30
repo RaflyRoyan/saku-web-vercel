@@ -203,3 +203,74 @@ describe("integrasi dengan tutup periode & hapus", () => {
     expect((await tgt(d.id)).terkumpul).toBe(0);
   });
 });
+
+describe("perbaikan review akhir", () => {
+  it("I2: tenggat bukan tanggal kalender → 400 field tenggat; 29 Feb kabisat valid", async () => {
+    const { budi, akun } = await siap();
+    for (const tenggat of ["2026-02-30", "2026-13-01", "2027-02-29"]) {
+      const r = await budi.post("/target-tabungan", { nama: "X", nominalTarget: 1000, tenggat, akunId: akun.BCA });
+      expect(r.status).toBe(400);
+      expect(Object.keys(r.body.errors)).toContain("tenggat");
+    }
+    expect((await budi.post("/target-tabungan", { nama: "X", nominalTarget: 1000, tenggat: "2028-02-29", akunId: akun.BCA })).status).toBe(201);
+  });
+
+  it("M2→I: targetId null di setor/tarik = tanpa target", async () => {
+    const { budi, akun, target, tgt } = await siap();
+    const d = await target();
+    expect((await budi.post("/tabungan/setor", { akunId: akun.BCA, nominal: 100_000, targetId: null })).status).toBe(201);
+    expect((await budi.post("/tabungan/tarik", { akunId: akun.BCA, nominal: 50_000, targetId: null })).status).toBe(201);
+    expect((await tgt(d.id)).terkumpul).toBe(0);
+  });
+
+  /** Setor tutup periode 900.000 → target, tarik 900.000 dari target, lalu pengeluaran periode lama naik → target −500.000. */
+  async function targetNegatif() {
+    const t = await siap();
+    const { budi, akun, makan, clock, target, tab } = t;
+    const d = await target();
+    const keluar = (await budi.post("/transaksi", { tipe: "keluar", akunId: akun.BCA, kategoriId: makan, nominal: 100_000, tanggal: "2026-10-26" })).body;
+    clock.set("2026-11-25T03:00:00Z");
+    await budi.post("/periode/mulai", { saldoAwal: [{ akunId: akun.BCA, saldo: 5_000_000 }] });
+    const setorBca = (await tab()).riwayat.find((r) => r.jenis === "setor" && r.akunId === akun.BCA)!;
+    await budi.put(`/tabungan/${setorBca.id}/target`, { targetId: d.id });
+    expect((await t.tarik(4_900_000, d.id)).status).toBe(201);
+    await budi.put(`/transaksi/${keluar.id}`, { tipe: "keluar", akunId: akun.BCA, kategoriId: makan, nominal: 600_000, tanggal: "2026-10-26" });
+    return { ...t, d };
+  }
+
+  it("I1: terkumpul negatif tampil apa adanya dan dashboard konsisten dengan DTO", async () => {
+    const { tgt, budi, d } = await targetNegatif();
+    expect((await tgt(d.id)).terkumpul).toBe(-500_000);
+    expect((await budi.get("/dashboard")).body.targetTabungan).toMatchObject({ aktif: 1, totalTerkumpul: -500_000 });
+  });
+
+  it("I1: pindah yang memperbaiki (tidak memperburuk) keadaan negatif tetap boleh", async () => {
+    const { budi, tab, tgt, d, setor, akun } = await targetNegatif();
+    await setor(100_000); // tanpa target
+    const baris = (await tab()).riwayat.find((r) => r.jenis === "simpan")!;
+    expect((await budi.put(`/tabungan/${baris.id}/target`, { targetId: d.id })).status).toBe(200);
+    expect((await tgt(d.id)).terkumpul).toBe(-400_000);
+    void akun;
+  });
+
+  it("I1: hapus setor ber-target yang membuat target negatif → 422", async () => {
+    const { budi, target, setor, tarik, tab, tgt } = await siap();
+    const d = await target();
+    await setor(500_000, d.id);
+    await tarik(300_000, d.id);
+    const simpan = (await tab()).riwayat.find((r) => r.jenis === "simpan")!;
+    const r = await budi.del(`/tabungan/${simpan.id}`);
+    expect(r.status).toBe(422);
+    expect((await tgt(d.id)).terkumpul).toBe(200_000);
+  });
+
+  it("I1: hapus setor tanpa target yang membuat belumDialokasikan negatif (akun bertarget) → 422", async () => {
+    const { budi, target, setor, tarik, tab, belum } = await siap();
+    await target();
+    await setor(500_000);
+    await tarik(300_000);
+    const simpan = (await tab()).riwayat.find((r) => r.jenis === "simpan")!;
+    expect((await budi.del(`/tabungan/${simpan.id}`)).status).toBe(422);
+    expect(await belum()).toBe(200_000);
+  });
+});

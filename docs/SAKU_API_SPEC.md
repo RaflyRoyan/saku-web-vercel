@@ -989,6 +989,8 @@ Semua angka progres **diturunkan**, tidak disimpan:
 3. Tarik tanpa `targetId` > `belumDialokasikan` → 422, hanya untuk akun yang punya target aktif **atau** target arsip yang masih bersaldo. Akun lain: perilaku lama.
 4. `targetId` tidak ada / milik pengguna lain / akun beda → 400 (field `targetId`); target arsip → 422.
 5. `PUT /tabungan/{id}/target` `{ targetId | null }` memindahkan satu baris (jenis apa pun, periode mana pun). Ditolak 422 bila `terkumpul` target asal/tujuan atau `belumDialokasikan` menjadi negatif. Hitung ulang setor periode tertutup mempertahankan `target_id`.
+7. `terkumpul` bisa negatif setelah hitung ulang setor periode tertutup (setor turun di bawah tarik ber-target); DTO dan dashboard menampilkannya apa adanya. Pemindahan dan penghapusan baris hanya ditolak (422) bila membuat nilai negatif **dan lebih buruk** dari sebelumnya.
+8. `tenggat` harus tanggal kalender valid (400 bila tidak). `targetId: null` di setor/tarik = tanpa target.
 6. Hapus target dengan setoran/penarikan terkait → 409 (arsipkan saja). Target arsip tidak tampil di daftar default dan blok dashboard.
 
 ### 16.3 Endpoint

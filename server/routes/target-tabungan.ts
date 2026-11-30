@@ -12,7 +12,16 @@ import { targetDto, terkumpulPerTarget } from "../services/target-tabungan.js";
 
 const TABEL = ["Akun", "AkunPengguna", "Tabungan", "TargetTabungan"] as const;
 
-const tanggalSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Format tanggal harus yyyy-MM-dd." });
+const tanggalSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Format tanggal harus yyyy-MM-dd." })
+  .refine(
+    (x) => {
+      const d = new Date(`${x}T00:00:00Z`);
+      return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === x;
+    },
+    { error: "Tanggal tidak valid." },
+  );
 
 const dasar = {
   nama: z.string({ error: "Nama wajib diisi." }).trim().min(1, { error: "Nama wajib diisi." }).max(100, { error: "Nama maksimal 100 karakter." }),

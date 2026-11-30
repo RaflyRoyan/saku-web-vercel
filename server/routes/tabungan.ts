@@ -11,7 +11,7 @@ import { pesanBelumDipilih, pilihanAkun } from "../services/akun-pengguna.js";
 import { addDays } from "../services/periode.js";
 import { ensureKategoriSistem } from "../services/pengguna.js";
 import { periodeAktif, saldoPerAkun } from "../services/saldo.js";
-import { akunBerstatusTarget, belumDialokasikan, pilihTarget, terkumpulPerTarget } from "../services/target-tabungan.js";
+import { akunBerstatusTarget, belumDialokasikan, pastikanTidakMemburuk, pilihTarget, terkumpulPerTarget } from "../services/target-tabungan.js";
 import { transaksiMapper } from "../services/transaksi.js";
 
 const tanggalSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Format tanggal harus yyyy-MM-dd." });
@@ -102,7 +102,7 @@ const gerakSchema = z.object({
     .gt(0, { error: "Nominal harus lebih dari 0." })
     .max(1_000_000_000_000, { error: "Nominal terlalu besar." }),
   keterangan: z.string().trim().max(200, { error: "Keterangan maksimal 200 karakter." }).optional(),
-  targetId: z.string().trim().optional(),
+  targetId: z.string().trim().nullish(),
 });
 
 /**
@@ -290,19 +290,11 @@ tabungan.put("/:id/target", jsonBody(z.object({ targetId: z.string().trim().min(
   const targetsMilik = rowsOf(data, "TargetTabungan").map((r) => r.data).filter((t) => t.user_id === uid);
   const target = pilihTarget(targetsMilik, baris.data.akun_id, body.targetId);
 
-  const sesudah = rowsOf(data, "Tabungan")
+  const sebelum = rowsOf(data, "Tabungan")
     .map((r) => r.data)
-    .filter((t) => t.user_id === uid)
-    .map((t) => (t.id === baris.data.id ? { ...t, target_id: target?.id ?? "" } : t));
-  const terkumpul = terkumpulPerTarget(sesudah);
-  for (const id of new Set([baris.data.target_id, target?.id].filter(Boolean))) {
-    if ((terkumpul.get(id!) ?? 0) < 0) {
-      throw new AppError(422, `Pemindahan ini membuat target ${targetsMilik.find((t) => t.id === id)?.nama ?? ""} bernilai negatif.`);
-    }
-  }
-  if (akunBerstatusTarget(targetsMilik, sesudah, baris.data.akun_id) && belumDialokasikan(sesudah, baris.data.akun_id) < 0) {
-    throw new AppError(422, "Pemindahan ini membuat tabungan yang belum dialokasikan bernilai negatif.");
-  }
+    .filter((t) => t.user_id === uid);
+  const sesudah = sebelum.map((t) => (t.id === baris.data.id ? { ...t, target_id: target?.id ?? "" } : t));
+  pastikanTidakMemburuk(targetsMilik, sebelum, sesudah, baris.data.akun_id, "Pemindahan");
 
   await c.var.store().batch([
     { jenis: "update", tabel: "Tabungan", baris: updatedRow("Tabungan", baris.data, { target_id: target?.id ?? "" }, uid, c.var.clock) },
@@ -312,13 +304,17 @@ tabungan.put("/:id/target", jsonBody(z.object({ targetId: z.string().trim().min(
 
 /** Hapus tarik / setor langsung di periode aktif beserta transaksinya (satu transaksi database). */
 tabungan.delete("/:id", async (c) => {
-  const { user, data } = await loadSession(c, ["Periode", "Transaksi", "Tabungan"]);
+  const { user, data } = await loadSession(c, ["Periode", "Transaksi", "Tabungan", "TargetTabungan"]);
   const uid = user.data.id;
   const target = findOwned(rowsOf(data, "Tabungan"), c.req.param("id"), uid);
   const aktifId = periodeAktif(rowsOf(data, "Periode"), uid)?.data.id;
   if ((target.data.jenis !== "tarik" && target.data.jenis !== "simpan") || target.data.periode_id !== aktifId) {
     throw new AppError(409, "Hanya tarik atau setor langsung di periode aktif yang bisa dihapus.");
   }
+
+  const milik = rowsOf(data, "Tabungan").map((r) => r.data).filter((t) => t.user_id === uid);
+  const targetsMilik = rowsOf(data, "TargetTabungan").map((r) => r.data).filter((t) => t.user_id === uid);
+  pastikanTidakMemburuk(targetsMilik, milik, milik.filter((t) => t.id !== target.data.id), target.data.akun_id, "Penghapusan");
 
   const trx = rowsOf(data, "Transaksi").find((r) => r.data.id === target.data.transaksi_id && r.data.user_id === uid);
   await c.var.store().deleteRows([...(trx ? [{ tabel: "Transaksi" as const, id: trx.data.id }] : []), { tabel: "Tabungan", id: target.data.id }]);

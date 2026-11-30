@@ -111,17 +111,35 @@ export interface RingkasanTarget {
   totalTerkumpul: number;
 }
 
-/** Blok dashboard: hanya target aktif milik pengguna. `tercapai` = jumlah di antaranya yang sudah mencapai nominal. */
+/** Blok dashboard: hanya target aktif milik pengguna. `totalTerkumpul` = Σ `terkumpul` DTO (bisa negatif setelah hitung ulang setor). `tercapai` = jumlah di antaranya yang sudah mencapai nominal. */
 export function ringkasanTarget(targets: TargetRow[], rows: BarisGerak[], userId: string): RingkasanTarget {
   const terkumpul = terkumpulPerTarget(rows);
   const r: RingkasanTarget = { aktif: 0, tercapai: 0, totalTarget: 0, totalTerkumpul: 0 };
   for (const t of targets) {
     if (t.user_id !== userId || t.aktif === false) continue;
-    const k = Math.max(0, terkumpul.get(t.id) ?? 0);
+    const k = terkumpul.get(t.id) ?? 0;
     r.aktif += 1;
     if (k >= (t.nominal_target ?? 0)) r.tercapai += 1;
     r.totalTarget += t.nominal_target ?? 0;
     r.totalTerkumpul += k;
   }
   return r;
+}
+
+/**
+ * Tolak perubahan baris tabungan yang membuat `terkumpul` suatu target atau `belumDialokasikan` akun menjadi negatif
+ * **dan lebih buruk dari sebelumnya**. Perbaikan parsial dari keadaan yang sudah negatif (mis. setelah hitung ulang setor) tetap boleh.
+ */
+export function pastikanTidakMemburuk(targets: TargetRow[], sebelum: BarisGerak[], sesudah: BarisGerak[], akunId: string, kata: "Pemindahan" | "Penghapusan"): void {
+  const lama = terkumpulPerTarget(sebelum);
+  for (const [id, nilai] of terkumpulPerTarget(sesudah)) {
+    if (nilai < 0 && nilai < (lama.get(id) ?? 0)) {
+      throw new AppError(422, `${kata} ini membuat target ${targets.find((t) => t.id === id)?.nama ?? ""} bernilai negatif.`.replace("target  ", "target "));
+    }
+  }
+  const belumLama = belumDialokasikan(sebelum, akunId);
+  const belumBaru = belumDialokasikan(sesudah, akunId);
+  if (belumBaru < 0 && belumBaru < belumLama && akunBerstatusTarget(targets, sesudah, akunId)) {
+    throw new AppError(422, `${kata} ini membuat tabungan yang belum dialokasikan bernilai negatif.`);
+  }
 }
