@@ -1,0 +1,58 @@
+/** Rumus Target Tabungan (spec target-tabungan). Fungsi murni: tanpa akses database. */
+
+export type StatusTarget = "berjalan" | "tercapai" | "lewat_tenggat";
+
+/** Bagian baris `Tabungan` yang dipakai rumus. `target_id` kosong / tidak ada = belum dialokasikan. */
+export interface BarisGerak {
+  akun_id: string;
+  jenis: string;
+  nominal: number | null;
+  target_id?: string | null;
+}
+
+export interface HasilTarget {
+  persen: number;
+  status: StatusTarget;
+  /** Bulan kalender dari hari ini sampai tenggat (minimal 1). Null bila tanpa tenggat. */
+  sisaBulan: number | null;
+  sarankanPerBulan: number;
+}
+
+function bulanKe(tanggal: string): number {
+  return Number(tanggal.slice(0, 4)) * 12 + Number(tanggal.slice(5, 7));
+}
+
+export function hitungTarget(i: { nominalTarget: number; terkumpul: number; tenggat: string | null; hari: string }): HasilTarget {
+  const terkumpul = Math.max(0, i.terkumpul);
+  const persen = Math.round((terkumpul * 100) / i.nominalTarget);
+  const tercapai = terkumpul >= i.nominalTarget;
+  const lewat = !tercapai && i.tenggat !== null && i.tenggat < i.hari;
+  const status: StatusTarget = tercapai ? "tercapai" : lewat ? "lewat_tenggat" : "berjalan";
+  const sisaBulan = i.tenggat === null ? null : Math.max(1, bulanKe(i.tenggat) - bulanKe(i.hari));
+  const sarankanPerBulan = tercapai || sisaBulan === null ? 0 : Math.ceil((i.nominalTarget - terkumpul) / sisaBulan);
+  return { persen, status, sisaBulan, sarankanPerBulan };
+}
+
+/** Setor + simpan − tarik per `target_id`. Baris tanpa target diabaikan. */
+export function terkumpulPerTarget(rows: BarisGerak[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.target_id) continue;
+    const n = r.nominal ?? 0;
+    const delta = r.jenis === "tarik" ? -n : r.jenis === "setor" || r.jenis === "simpan" ? n : 0;
+    map.set(r.target_id, (map.get(r.target_id) ?? 0) + delta);
+  }
+  return map;
+}
+
+/** Saldo tabungan satu akun yang belum diarahkan ke target (hanya baris tanpa `target_id`). */
+export function belumDialokasikan(rows: BarisGerak[], akunId: string): number {
+  let total = 0;
+  for (const r of rows) {
+    if (r.akun_id !== akunId || r.target_id) continue;
+    const n = r.nominal ?? 0;
+    if (r.jenis === "tarik") total -= n;
+    else if (r.jenis === "setor" || r.jenis === "simpan") total += n;
+  }
+  return total;
+}
