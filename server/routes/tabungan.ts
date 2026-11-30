@@ -150,6 +150,7 @@ tabungan.post(
       keterangan,
       transaksi_id: transaksiId,
       diteruskan: null,
+      target_id: "",
     };
     const transaksi = {
       id: transaksiId,
@@ -234,6 +235,7 @@ tabungan.post("/setor", jsonBody(gerakSchema), async (c) => {
     keterangan,
     transaksi_id: transaksiId,
     diteruskan: null,
+    target_id: "",
   };
   const transaksi = {
     id: transaksiId,

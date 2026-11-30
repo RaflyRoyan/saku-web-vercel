@@ -57,7 +57,7 @@ export function rencanaSetor(
       plan.appends.push(
         newRow(
           "Tabungan",
-          { id, user_id: periode.user_id, tanggal, jenis: "setor", periode_id: periode.id, akun_id: akunId, nominal, keterangan, transaksi_id: "", diteruskan },
+          { id, user_id: periode.user_id, tanggal, jenis: "setor", periode_id: periode.id, akun_id: akunId, nominal, keterangan, transaksi_id: "", diteruskan, target_id: "" },
           by,
           clock,
         ),

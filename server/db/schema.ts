@@ -141,6 +141,19 @@ export const SCHEMA = {
     // Ditambahkan setelah audit. Baris setor: bagian sisa akun yang diteruskan ke periode berikutnya (bukan ditabung).
     // nominal setor = sisa − diteruskan. Kosong = 0 (data lama: seluruh sisa ditabung).
     ["diteruskan", "angka"],
+    // Target tabungan tujuan setoran/penarikan ini. Kosong = belum dialokasikan.
+    ["target_id", "teks"],
+  ],
+  // Target tabungan: tujuan menabung pada satu akun. Progres diturunkan dari baris Tabungan ber-target_id.
+  TargetTabungan: [
+    ["id", "teks"],
+    ["user_id", "teks"],
+    ["nama", "teks"],
+    ["nominal_target", "angka"],
+    ["tenggat", "tanggal"],
+    ["akun_id", "teks"],
+    ["aktif", "boolean"],
+    ...AUDIT,
   ],
   // Split bill: satu struk yang ditalangi pengguna lalu ditagih ke peserta lain (spec split bill §3).
   SplitBill: [
@@ -350,6 +363,7 @@ export const ID_PREFIX = {
   TripBayar: "TY",
   Utang: "UT",
   UtangCicilan: "UC",
+  TargetTabungan: "TT",
 } as const satisfies Partial<Record<NamaTabel, string>>;
 
 interface TipeTs {

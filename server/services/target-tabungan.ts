@@ -1,3 +1,5 @@
+import type { Row } from "../repositories/rows.js";
+
 /** Rumus Target Tabungan (spec target-tabungan). Fungsi murni: tanpa akses database. */
 
 export type StatusTarget = "berjalan" | "tercapai" | "lewat_tenggat";
@@ -55,4 +57,30 @@ export function belumDialokasikan(rows: BarisGerak[], akunId: string): number {
     else if (r.jenis === "setor" || r.jenis === "simpan") total += n;
   }
   return total;
+}
+
+export interface TargetDto extends HasilTarget {
+  id: string;
+  nama: string;
+  nominalTarget: number;
+  tenggat: string | null;
+  akunId: string;
+  akunNama: string;
+  aktif: boolean;
+  terkumpul: number;
+}
+
+export function targetDto(t: Row<"TargetTabungan">["data"], akunNama: string, terkumpul: number, hari: string): TargetDto {
+  const nominalTarget = t.nominal_target ?? 0;
+  return {
+    id: t.id,
+    nama: t.nama,
+    nominalTarget,
+    tenggat: t.tenggat || null,
+    akunId: t.akun_id,
+    akunNama,
+    aktif: t.aktif !== false,
+    terkumpul,
+    ...hitungTarget({ nominalTarget, terkumpul, tenggat: t.tenggat || null, hari }),
+  };
 }
