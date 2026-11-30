@@ -183,3 +183,23 @@ describe("utang: buat, pratinjau, ubah, hapus", () => {
     expect((await trx())[0].kodeSistem).toBe("UTANG_TERIMA");
   });
 });
+
+describe("kategori buatan pengguna dengan nama sama", () => {
+  it("Final I1: kategori 'Bayar Utang' milik admin tidak diambil alih jadi kategori sistem", async () => {
+    const { buat, budi, admin, akun } = await siap();
+    await sqlTest`delete from kategori where kode_sistem in ('UTANG_TERIMA', 'UTANG_BAYAR')`;
+    const milik = (await admin.post("/kategori", { nama: "Bayar Utang", tipe: "keluar" })).body.id as string;
+    const lama = await budi.post("/transaksi", { tipe: "keluar", akunId: akun.BCA, kategoriId: milik, nominal: 5000, tanggal: "2026-10-28" });
+    expect(lama.status).toBe(201);
+
+    const r = await buat({ tenorBulan: 2, tglJatuhTempo: 5 });
+    expect(r.status).toBe(201);
+    expect((await budi.post(`/utang/cicilan/${r.body.cicilan[0].id}/bayar`, { akunId: akun.BCA })).status).toBe(201);
+
+    const kategori = (await admin.get("/kategori")).body as { id: string; nama: string; kodeSistem: string | null }[];
+    expect(kategori.find((k) => k.id === milik)).toMatchObject({ nama: "Bayar Utang", kodeSistem: null });
+    expect(kategori.filter((k) => k.kodeSistem === "UTANG_BAYAR")).toHaveLength(1);
+    // Transaksi lama di kategori itu tetap bisa diubah
+    expect((await budi.put(`/transaksi/${lama.body.id}`, { tipe: "keluar", akunId: akun.BCA, kategoriId: milik, nominal: 6000, tanggal: "2026-10-28" })).status).toBe(200);
+  });
+});

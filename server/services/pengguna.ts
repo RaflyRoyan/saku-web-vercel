@@ -5,6 +5,7 @@ import { AppError } from "../common/errors.js";
 import { newId, newRow, updatedRow, type Row } from "../repositories/rows.js";
 import type { Baris } from "../db/schema.js";
 import type { Operasi, Store } from "../db/store.js";
+import { KODE_UTANG } from "./utang-kode.js";
 
 // ---------- Schema body ----------
 
@@ -107,7 +108,10 @@ export async function ensureKategoriSistem(
 
   for (const sys of KATEGORI_SISTEM) {
     if (rows.some((r) => r.data.kode_sistem === sys.kode)) continue;
-    const sameName = rows.find(
+    // Kode utang mengunci & mengecualikan transaksi: kategori lama milik pengguna dengan nama sama tidak boleh diambil alih
+    const sameName = KODE_UTANG.has(sys.kode)
+      ? undefined
+      : rows.find(
       (r) => r.data.aktif && r.data.kode_sistem === "" && r.data.tipe === sys.tipe && r.data.nama.toLowerCase() === sys.nama.toLowerCase(),
     );
     if (sameName) {
@@ -116,7 +120,8 @@ export async function ensureKategoriSistem(
     }
     const id = newId("Kategori", used);
     used.push({ data: { id } as Baris<"Kategori"> });
-    append.push(newRow("Kategori", { id, nama: sys.nama, tipe: sys.tipe, kode_sistem: sys.kode, aktif: true, kelompok_id: "" }, by, clock));
+    const bentrok = KODE_UTANG.has(sys.kode) && used.some((r) => r.data.tipe === sys.tipe && r.data.nama?.toLowerCase() === sys.nama.toLowerCase());
+    append.push(newRow("Kategori", { id, nama: bentrok ? `${sys.nama} (Sistem)` : sys.nama, tipe: sys.tipe, kode_sistem: sys.kode, aktif: true, kelompok_id: "" }, by, clock));
   }
 
   await store.batch([...updates, ...(append.length ? [{ jenis: "insert", tabel: "Kategori", baris: append } as Operasi] : [])]);
