@@ -135,3 +135,23 @@ describe("Target tabungan: hapus", () => {
     expect(r.body.title).toBe("Target ini sudah punya setoran/penarikan. Arsipkan saja.");
   });
 });
+
+describe("Target tabungan: dashboard", () => {
+  it("tanpa target: semua 0", async () => {
+    const { budi } = await siap();
+    expect((await budi.get("/dashboard")).body.targetTabungan).toEqual({ aktif: 0, tercapai: 0, totalTarget: 0, totalTerkumpul: 0 });
+  });
+
+  it("hanya target aktif dihitung; tercapai = terkumpul ≥ target", async () => {
+    const { budi, buat, akun } = await siap();
+    await budi.post("/periode/mulai", { tanggalMulai: "2026-10-25", saldoAwal: [{ akunId: akun.BCA, saldo: 5_000_000 }] });
+    const a = (await buat({ nama: "Kecil", nominalTarget: 100_000 })).body as Dto;
+    const b = (await buat({ nama: "Besar", nominalTarget: 1_000_000 })).body as Dto;
+    const c = (await buat({ nama: "Lama", nominalTarget: 500_000 })).body as Dto;
+    await budi.post("/tabungan/setor", { akunId: akun.BCA, nominal: 100_000, targetId: a.id });
+    await budi.post("/tabungan/setor", { akunId: akun.BCA, nominal: 300_000, targetId: b.id });
+    await budi.post("/tabungan/setor", { akunId: akun.BCA, nominal: 50_000, targetId: c.id });
+    await budi.put(`/target-tabungan/${c.id}`, { nama: "Lama", nominalTarget: 500_000, tenggat: null, aktif: false });
+    expect((await budi.get("/dashboard")).body.targetTabungan).toEqual({ aktif: 2, tercapai: 1, totalTarget: 1_100_000, totalTerkumpul: 400_000 });
+  });
+});

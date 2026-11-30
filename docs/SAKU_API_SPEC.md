@@ -964,3 +964,33 @@ Validasi field → 400 ProblemDetails (`errors` camelCase); aturan bisnis → 40
 | U13 | `GET /utang/pengingat` | H-min, terlambat, tgl 31 di Februari |
 | U14 | Isolasi pengguna | ID milik user lain → 404 |
 | U15 | `GET /dashboard` | Memuat blok `utang`, field lama tidak berubah |
+
+## 16. Target Tabungan
+
+> Ditulis untuk implementasi Postgres/Hono saat ini. Desain: `docs/superpowers/specs/2026-11-30-target-tabungan-design.md`. Rencana: `docs/superpowers/plans/2026-11-30-target-tabungan.md`. Migrasi: `supabase/migrations/20261130000000_target_tabungan.sql`.
+
+### 16.1 Model data
+
+**`TargetTabungan`** (tabel `target_tabungan`): `id` (prefix `TT`), `user_id`, `nama`, `nominal_target` (rupiah bulat), `tenggat` (date, boleh kosong), `akun_id`, `aktif` (false = arsip), kolom audit.
+
+**`Tabungan`** mendapat kolom `target_id` (kosong = belum dialokasikan). Data lama dan setor tutup periode otomatis tanpa target.
+
+Semua angka progres **diturunkan**, tidak disimpan:
+- `terkumpul` = Σ (setor + simpan) − Σ tarik pada baris `Tabungan` ber-`target_id` itu.
+- `persen` = `round(terkumpul × 100 / nominalTarget)` (boleh > 100); `terkumpul` negatif dianggap 0.
+- `status`: `tercapai` (terkumpul ≥ nominalTarget), `lewat_tenggat` (belum tercapai dan `tenggat` < hari ini WIB), selain itu `berjalan`.
+- `sisaBulan` = selisih bulan kalender hari ini → tenggat, minimal 1 (`null` tanpa tenggat). `sarankanPerBulan` = `ceil((nominalTarget − terkumpul) / sisaBulan)`; 0 bila tercapai atau tanpa tenggat.
+- `belumDialokasikan` (per akun, di `GET /tabungan`) = Σ setor/simpan − Σ tarik pada baris akun itu yang **tanpa** target.
+
+### 16.2 Aturan
+
+1. `POST /tabungan/setor` dan `/tarik` menerima `targetId` opsional. Tanpa `targetId` perilaku lama, kecuali aturan 3.
+2. Tarik dengan `targetId` > `terkumpul` target → 422.
+3. Tarik tanpa `targetId` > `belumDialokasikan` → 422, hanya untuk akun yang punya target aktif **atau** target arsip yang masih bersaldo. Akun lain: perilaku lama.
+4. `targetId` tidak ada / milik pengguna lain / akun beda → 400 (field `targetId`); target arsip → 422.
+5. `PUT /tabungan/{id}/target` `{ targetId | null }` memindahkan satu baris (jenis apa pun, periode mana pun). Ditolak 422 bila `terkumpul` target asal/tujuan atau `belumDialokasikan` menjadi negatif. Hitung ulang setor periode tertutup mempertahankan `target_id`.
+6. Hapus target dengan setoran/penarikan terkait → 409 (arsipkan saja). Target arsip tidak tampil di daftar default dan blok dashboard.
+
+### 16.3 Endpoint
+
+`GET /target-tabungan` (`?status=aktif|semua`), `GET /target-tabungan/{id}`, `POST /target-tabungan`, `PUT /target-tabungan/{id}` (ganti seluruh isi; `akunId` tetap), `DELETE /target-tabungan/{id}`, `PUT /tabungan/{id}/target`. Aditif: `GET /tabungan` (`perAkun[].belumDialokasikan`, `riwayat[].targetId/targetNama`), `GET /dashboard` (`targetTabungan: { aktif, tercapai, totalTarget, totalTerkumpul }`, hanya target aktif).

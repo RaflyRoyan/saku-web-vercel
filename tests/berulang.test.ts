@@ -115,7 +115,7 @@ describe("validasi langganan", () => {
 describe("dashboard", () => {
   it("tanpa periode: ringkasan null; dengan periode: ringkasan, tabungan, pengingat, 5 transaksi terakhir", async () => {
     const t = await siapkan();
-    expect((await t.budi.get("/dashboard")).body).toEqual({ ringkasan: null, anggaran: null, totalTabungan: 0, pengingat: [], transaksiTerakhir: [], utang: { totalUtang: 0, totalPiutang: 0, jumlahJatuhTempo: 0, jumlahTerlambat: 0 } });
+    expect((await t.budi.get("/dashboard")).body).toEqual({ ringkasan: null, anggaran: null, totalTabungan: 0, pengingat: [], transaksiTerakhir: [], utang: { totalUtang: 0, totalPiutang: 0, jumlahJatuhTempo: 0, jumlahTerlambat: 0 }, targetTabungan: { aktif: 0, tercapai: 0, totalTarget: 0, totalTerkumpul: 0 } });
 
     await t.budi.post("/periode/mulai", { tanggalMulai: "2026-10-25", saldoAwal: [{ akunId: t.akun.BCA, saldo: 1_000_000 }] });
     for (let i = 1; i <= 6; i++) {

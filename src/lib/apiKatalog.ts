@@ -110,7 +110,7 @@ export const KATALOG: Endpoint[] = [
     judul: "Beranda",
     ket: "Satu request untuk seluruh Beranda: ringkasan periode aktif, anggaran, total tabungan, pengingat langganan, dan 5 transaksi terakhir.",
     akses: "login",
-    respons: "`{ ringkasan | null, anggaran | null, totalTabungan, pengingat[], transaksiTerakhir[], utang: { totalUtang, totalPiutang, jumlahJatuhTempo, jumlahTerlambat } }`",
+    respons: "`{ ringkasan | null, anggaran | null, totalTabungan, pengingat[], transaksiTerakhir[], utang: { totalUtang, totalPiutang, jumlahJatuhTempo, jumlahTerlambat }, targetTabungan: { aktif, tercapai, totalTarget, totalTerkumpul } }`",
   },
 
   // ── Akun
@@ -378,7 +378,7 @@ export const KATALOG: Endpoint[] = [
   { id: "transaksi-delete", grup: "Transaksi", method: "DELETE", path: "/transaksi/{id}", judul: "Hapus transaksi", ket: "Transaksi tarik tabungan dihapus lewat menu Tabungan.", akses: "login", respons: "204" },
 
   // ── Tabungan
-  { id: "tabungan-list", grup: "Tabungan", method: "GET", path: "/tabungan", judul: "Tabungan", ket: "Total, saldo per akun, dan riwayat setor/tarik.", akses: "login", respons: "`{ total, perAkun[], riwayat[] }`" },
+  { id: "tabungan-list", grup: "Tabungan", method: "GET", path: "/tabungan", judul: "Tabungan", ket: "Total, saldo per akun (termasuk belumDialokasikan = bagian yang belum diarahkan ke target), dan riwayat setor/tarik (dengan targetId/targetNama).", akses: "login", respons: "`{ total, perAkun[{ akunId, nama, setor, tarik, saldo, belumDialokasikan }], riwayat[{ …, targetId | null, targetNama }] }`" },
   {
     id: "tabungan-tarik",
     grup: "Tabungan",
@@ -392,6 +392,7 @@ export const KATALOG: Endpoint[] = [
       { nama: "nominal", ket: "≤ saldo tabungan akun", wajib: true },
       { nama: "tanggal", ket: "yyyy-MM-dd" },
       { nama: "keterangan", ket: "" },
+      { nama: "targetId", ket: "Target tabungan di akun yang sama. Melebihi terkumpul target → 422. Kosong: dibatasi belumDialokasikan bila akun punya target." },
     ],
     contoh: { akunId: "AK-...", nominal: 100000, keterangan: "Darurat" },
     respons: "201 `{ id, saldoTabunganAkun, transaksi }`",
@@ -409,11 +410,25 @@ export const KATALOG: Endpoint[] = [
       { nama: "nominal", ket: "≤ saldo akun di periode aktif", wajib: true },
       { nama: "tanggal", ket: "yyyy-MM-dd" },
       { nama: "keterangan", ket: "default \"Setor tabungan\"" },
+      { nama: "targetId", ket: "Target tabungan di akun yang sama (aktif). Kosong = belum dialokasikan." },
     ],
     contoh: { akunId: "AK-...", nominal: 500000, keterangan: "Dana darurat" },
     respons: "201 `{ id, saldoTabunganAkun, transaksi }`",
   },
   { id: "tabungan-delete", grup: "Tabungan", method: "DELETE", path: "/tabungan/{id}", judul: "Batalkan tarik / setor", ket: "Hanya tarik atau setor langsung di periode aktif; transaksinya ikut dihapus.", akses: "login", respons: "204" },
+
+  {
+    id: "tabungan-target",
+    grup: "Tabungan",
+    method: "PUT",
+    path: "/tabungan/{id}/target",
+    judul: "Pindahkan ke target",
+    ket: "Mengarahkan satu baris tabungan (setor, simpan, atau tarik; periode mana pun) ke target, atau melepasnya dengan null. 400 untuk target tidak ada / akun beda, 422 untuk target arsip atau bila pemindahan membuat terkumpul target atau belumDialokasikan negatif.",
+    akses: "login",
+    field: [{ nama: "targetId", ket: "Id target, atau null untuk melepas", wajib: true }],
+    contoh: { targetId: "TT-..." },
+    respons: "200 `{ id, targetId | null, targetNama }`",
+  },
 
   // ── Langganan
   { id: "berulang-list", grup: "Langganan", method: "GET", path: "/berulang", judul: "Daftar langganan", ket: "", akses: "login", query: [{ nama: "termasukNonaktif", ket: "true / false", contoh: "false" }], respons: "Langganan + status bulan ini." },
@@ -833,6 +848,54 @@ export const KATALOG: Endpoint[] = [
     contoh: { akunId: "" },
     respons: "Detail utang terbaru + `peringatan[]`.",
   },
+  // ── Target Tabungan
+  {
+    id: "target-list",
+    grup: "Target Tabungan",
+    method: "GET",
+    path: "/target-tabungan",
+    judul: "Daftar target tabungan",
+    ket: "Default hanya target aktif, urut nama. Progres (terkumpul, persen, status, saran per bulan) dihitung server dari setor/tarik ber-targetId.",
+    akses: "login",
+    query: [{ nama: "status", ket: "aktif (default) / semua" }],
+    respons: "Array `{ id, nama, nominalTarget, tenggat | null, akunId, akunNama, aktif, terkumpul, persen, status (berjalan | tercapai | lewat_tenggat), sisaBulan | null, sarankanPerBulan }`",
+  },
+  { id: "target-get", grup: "Target Tabungan", method: "GET", path: "/target-tabungan/{id}", judul: "Detail target", ket: "Termasuk target arsip. Id milik pengguna lain → 404.", akses: "login", respons: "`{ id, nama, nominalTarget, tenggat | null, akunId, akunNama, aktif, terkumpul, persen, status (berjalan | tercapai | lewat_tenggat), sisaBulan | null, sarankanPerBulan }`" },
+  {
+    id: "target-create",
+    grup: "Target Tabungan",
+    method: "POST",
+    path: "/target-tabungan",
+    judul: "Buat target",
+    ket: "Satu akun boleh punya banyak target. Akun harus aktif dan dipilih pengguna.",
+    akses: "login",
+    field: [
+      { nama: "nama", ket: "1–100 karakter", wajib: true },
+      { nama: "nominalTarget", ket: "Bilangan bulat > 0, maks 1.000.000.000.000", wajib: true },
+      { nama: "akunId", ket: "Akun tabungan", wajib: true },
+      { nama: "tenggat", ket: "yyyy-MM-dd atau null" },
+    ],
+    contoh: { nama: "Liburan", nominalTarget: 12000000, tenggat: "2027-03-15", akunId: "AK-..." },
+    respons: "201 `{ id, nama, nominalTarget, tenggat | null, akunId, akunNama, aktif, terkumpul, persen, status (berjalan | tercapai | lewat_tenggat), sisaBulan | null, sarankanPerBulan }`",
+  },
+  {
+    id: "target-update",
+    grup: "Target Tabungan",
+    method: "PUT",
+    path: "/target-tabungan/{id}",
+    judul: "Ubah / arsipkan target",
+    ket: "Mengganti seluruh isi (kirim semua field). akunId tidak bisa diubah. aktif=false = arsip: hilang dari daftar default & dashboard, setor/tarik ke target ditolak.",
+    akses: "login",
+    field: [
+      { nama: "nama", ket: "", wajib: true },
+      { nama: "nominalTarget", ket: "", wajib: true },
+      { nama: "tenggat", ket: "yyyy-MM-dd atau null" },
+      { nama: "aktif", ket: "default true" },
+    ],
+    contoh: { nama: "Liburan", nominalTarget: 15000000, tenggat: null, aktif: true },
+    respons: "200 `{ id, nama, nominalTarget, tenggat | null, akunId, akunNama, aktif, terkumpul, persen, status (berjalan | tercapai | lewat_tenggat), sisaBulan | null, sarankanPerBulan }`",
+  },
+  { id: "target-delete", grup: "Target Tabungan", method: "DELETE", path: "/target-tabungan/{id}", judul: "Hapus target", ket: "409 bila sudah punya setoran/penarikan: arsipkan saja.", akses: "login", respons: "204" },
 ];
 
 export const GRUP = [...new Set(KATALOG.map((e) => e.grup))];

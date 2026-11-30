@@ -103,3 +103,25 @@ export function pilihTarget(targets: TargetRow[], akunId: string, targetId: stri
   if (t.aktif === false) throw new AppError(422, `Target ${t.nama} sudah diarsipkan.`);
   return t;
 }
+
+export interface RingkasanTarget {
+  aktif: number;
+  tercapai: number;
+  totalTarget: number;
+  totalTerkumpul: number;
+}
+
+/** Blok dashboard: hanya target aktif milik pengguna. `tercapai` = jumlah di antaranya yang sudah mencapai nominal. */
+export function ringkasanTarget(targets: TargetRow[], rows: BarisGerak[], userId: string): RingkasanTarget {
+  const terkumpul = terkumpulPerTarget(rows);
+  const r: RingkasanTarget = { aktif: 0, tercapai: 0, totalTarget: 0, totalTerkumpul: 0 };
+  for (const t of targets) {
+    if (t.user_id !== userId || t.aktif === false) continue;
+    const k = Math.max(0, terkumpul.get(t.id) ?? 0);
+    r.aktif += 1;
+    if (k >= (t.nominal_target ?? 0)) r.tercapai += 1;
+    r.totalTarget += t.nominal_target ?? 0;
+    r.totalTerkumpul += k;
+  }
+  return r;
+}

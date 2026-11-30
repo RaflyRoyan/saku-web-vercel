@@ -9,11 +9,12 @@ import { hitungRingkasan } from "../services/ringkasan.js";
 import { periodeAktif } from "../services/saldo.js";
 import { totalTabungan } from "../services/tabungan.js";
 import { transaksiMapper, urutTransaksi } from "../services/transaksi.js";
+import { ringkasanTarget } from "../services/target-tabungan.js";
 import { ringkasanUtang } from "../services/utang-gabungan.js";
 import { pengingatDto } from "./berulang.js";
 import { isiGabungan } from "./utang.js";
 
-const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Berulang", "BerulangLewati", "Anggaran", "Utang", "UtangCicilan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
+const TABEL = ["Akun", "AkunPengguna", "Kategori", "KelompokKategori", "Periode", "SaldoAwal", "Transaksi", "Tabungan", "Berulang", "BerulangLewati", "Anggaran", "Utang", "UtangCicilan", "TargetTabungan", "SplitBill", "SplitPeserta", "TagihanQris", "Trip", "TripPeserta", "TripNota", "TripItem", "TripBayar"] as const;
 
 export const dashboard = new Hono<AppEnv>();
 
@@ -45,6 +46,11 @@ dashboard.get("/", async (c) => {
     totalTabungan: totalTabungan(s.tabungan, uid),
     pengingat: pengingatDto(s, uid, todayWib(c.var.clock)),
     utang: ringkasanUtang(isiGabungan(data), uid, todayWib(c.var.clock)),
+    targetTabungan: ringkasanTarget(
+      rowsOf(data, "TargetTabungan").map((r) => r.data),
+      s.tabungan.map((r) => r.data).filter((t) => t.user_id === uid),
+      uid,
+    ),
     transaksiTerakhir: aktif
       ? s.transaksi
           .map((r) => r.data)
