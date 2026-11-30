@@ -4,6 +4,7 @@
 > Kerjakan bertahap sesuai [§14 Milestone](#14-milestone-pengerjaan). Setelah setiap milestone, jalankan `dotnet build` dan `dotnet test`.
 > Kalau ada yang ambigu, **tanyakan ke user dulu**, jangan berasumsi.
 > Bahasa: identifier kode boleh Inggris atau Indonesia, tapi **pesan error ke user wajib Bahasa Indonesia**.
+> **Catatan:** bagian Google Sheets (§5, §8) sudah usang; penyimpanan sekarang Postgres (lihat `CLAUDE.md` dan `docs/02-pekerjaan-dan-tampilan.md` §2). Fitur Utang & Piutang ada di [§15](#15-utang--piutang).
 
 ---
 
@@ -866,3 +867,100 @@ Setelah M7: deploy ke Render, isi env, cek `/health/sheets`, lalu lakukan setup 
 | Relasi via ID | Nama akun/kategori bisa diganti tanpa merusak data |
 | 404 untuk data user lain | Tidak membocorkan keberadaan data |
 | Lock global + 1 instance | Google Sheets tidak punya transaksi atau locking. Render free memang hanya 1 instance |
+
+---
+
+## 15. Utang & Piutang
+
+> Bagian ini ditulis untuk implementasi Postgres/Hono saat ini. Bagian Google Sheets di dokumen ini (§5, §8) sudah usang; kolom tabel di bawah sama dengan kolom Postgres di `supabase/migrations/20261129000000_utang.sql` dan `server/db/schema.ts`.
+> Desain: `docs/superpowers/specs/2026-11-29-utang-design.md`. Rencana: `docs/superpowers/plans/2026-11-29-utang.md`.
+
+### 15.1 Model data
+
+**`Utang`** (tabel `utang`): `id, user_id, arah` (`utang` = saya berutang | `piutang` = orang berutang ke saya)`, pihak, tanggal` (date)`, pokok` (rupiah bulat)`, akun_id, catat_saldo` (bool)`, transaksi_id` (transaksi awal)`, metode_bunga` (`tanpa|flat|anuitas`)`, bunga_bps` (persen per tahun × 100)`, tenor_bulan` (0 = tanpa cicilan)`, tgl_jatuh_tempo` (1–31, untuk cicilan)`, jatuh_tempo` (date, untuk utang tanpa cicilan, boleh kosong)`, ingatkan_h_min` (default 3)`, keterangan, aktif` (false = diarsipkan) + audit.
+
+**`UtangCicilan`** (tabel `utang_cicilan`): `id, user_id, utang_id, no_urut, jatuh_tempo` (kosong untuk pembayaran bebas)`, pokok, bunga` (nilai aktual yang dibayar)`, bunga_jadwal` (menurut jadwal, tidak pernah berubah)`, status` (`menunggu|lunas`)`, tanggal_bayar, akun_id, transaksi_pokok_id, transaksi_bunga_id` + audit.
+
+Pembayaran bebas (utang `tenor_bulan = 0`) = baris `UtangCicilan` baru berstatus `lunas`, `bunga = 0`, tanpa `jatuh_tempo`. Tidak ada tabel pembayaran terpisah.
+
+Sisa dan status **diturunkan**, tidak disimpan: `sisa = pokok − Σ pokok cicilan lunas`; `lunas` bila sisa 0; `terlambat` bila ada cicilan `menunggu` dengan `jatuh_tempo < hari ini (WIB)` (utang tanpa cicilan: `jatuh_tempo` manual); selain itu `aktif`.
+
+### 15.2 Kategori sistem
+
+| Kode | Nama | Tipe | Perlakuan |
+|---|---|---|---|
+| `UTANG_TERIMA` | Terima Pinjaman | masuk | pokok (arus kas) |
+| `UTANG_BAYAR` | Bayar Utang | keluar | pokok |
+| `PIUTANG_BERI` | Beri Pinjaman | keluar | pokok |
+| `PIUTANG_TERIMA` | Terima Pembayaran Piutang | masuk | pokok |
+| `BUNGA_UTANG` | Bunga Utang | keluar | biaya biasa |
+| `BUNGA_PIUTANG` | Bunga Piutang | masuk | pendapatan biasa |
+
+- Kategori **pokok** mengubah saldo akun tetapi **tidak** masuk total masuk/keluar, ringkasan per kategori, anggaran, atau ringkasan label. Di ringkasan per akun tampil sebagai `utangMasuk` / `utangKeluar`; `saldoAkhir = saldoAwal + masuk − keluar − ditabung + utangMasuk − utangKeluar − biayaAdmin + transferMasuk − transferKeluar`. Sisa saat tutup periode otomatis ikut.
+- Kategori **bunga** dihitung seperti transaksi biasa (masuk anggaran & statistik).
+- Keenam kode: `POST/PUT /transaksi` menolak (400, `errors.kategoriId`: "Kategori ini hanya untuk menu Utang."); transaksinya terkunci (`PUT/DELETE /transaksi/{id}` → 409), kecuali `PUT /transaksi/label`.
+- `TARIK_TABUNGAN` tetap dihitung pemasukan seperti sebelumnya (tidak diubah).
+- Dibuat lewat `ensureKategoriSistem` (data lama dilengkapi saat endpoint utang pertama dipakai).
+
+### 15.3 Rumus jadwal (`server/services/utang-hitung.ts`, fungsi murni)
+
+Jatuh tempo cicilan ke-1 = `tgl_jatuh_tempo` di bulan berikutnya setelah `tanggal`, lalu tiap bulan; tanggal lebih besar dari panjang bulan dipotong ke akhir bulan (seperti T12). Pembulatan `Math.round`; pembagian rata `Math.floor`, sisa ke cicilan terakhir.
+
+- **Tanpa bunga**: `pokok_k = floor(pokok / tenor)`, sisa ke cicilan terakhir.
+- **Flat**: `bungaTotal = round(pokok × bps × tenor / 120000)`; `bunga_k = floor(bungaTotal / tenor)`, sisa ke cicilan terakhir.
+- **Anuitas**: `r = bps / 10000 / 12`; `PMT = round(pokok × r / (1 − (1+r)^−tenor))`; tiap bulan `bunga_k = round(sisa × r)`, `pokok_k = PMT − bunga_k`; cicilan terakhir `pokok_k = sisa`.
+- Contoh: 1.200.000, flat 12%/tahun, 6 bulan → tiap cicilan pokok 200.000 + bunga 12.000. Anuitas yang sama → angsuran 207.058 (cicilan 1–5), cicilan 1: bunga 12.000.
+- Invarian: `Σ pokok_k = pokok`, `pokok_k ≥ 0`.
+- Validasi: `metodeBunga ≠ tanpa` butuh `bungaBps > 0` dan `tenorBulan > 0`; `tenorBulan > 0` butuh `tglJatuhTempo` 1–31; `catatSaldo` butuh `akunId`; `pokok` bilangan bulat > 0.
+
+### 15.4 Aturan
+
+- **Catat awal**: bila `catatSaldo`, transaksi `masuk`/`UTANG_TERIMA` (utang) atau `keluar`/`PIUTANG_BERI` (piutang) senilai pokok lewat `resolveTransaksi`. Saldo kurang → `peringatan[]`, tidak memblokir.
+- **Bayar cicilan**: berurutan (409 bila melompat atau sudah lunas). Transaksi pokok (`UTANG_BAYAR`/`PIUTANG_TERIMA`) + transaksi bunga bila `bunga > 0`. Satu `store.batch` bersama hitung ulang setor tabungan periode terdampak. Tanggal bayar tidak boleh sebelum tanggal utang (400).
+- **Bayar bebas** (tenor 0): `0 < nominal ≤ sisa` (422 bila melebihi), tanpa bunga; utang bercicilan → 409.
+- **Batalkan pembayaran**: hanya yang terakhir (409 bila bukan). Menghapus transaksi pokok & bunga; cicilan kembali `menunggu`, `bunga = bunga_jadwal`; pembayaran bebas: barisnya dihapus.
+- **Lunasi dipercepat**: semua cicilan `menunggu` jadi `lunas` dengan pokok penuh. Bunga dibayar hanya untuk cicilan `jatuh_tempo ≤ tanggal` pelunasan; sisanya `bunga = 0`. Satu transaksi pokok (+ bunga) per cicilan, satu `store.batch`. Utang tanpa cicilan: bayar seluruh sisa.
+- **Edit** (`PUT`, ganti penuh): `pihak, keterangan, jatuhTempo, ingatkanHMin, aktif` selalu boleh. `arah, pokok, tanggal, akunId, metodeBunga, bungaBps, tenorBulan, tglJatuhTempo, catatSaldo` hanya bila belum ada pembayaran (jadwal dibuat ulang, transaksi awal disesuaikan/dibuat/dihapus); selain itu 409.
+- **Hapus**: hanya bila belum ada pembayaran (409). Jadwal dan transaksi awal ikut terhapus.
+- **Arsip**: `aktif = false` menyembunyikan dari daftar default, ringkasan, dashboard, dan pengingat; tetap terlihat dengan `status=semua` dan `GET /utang/{id}`; pembayaran tetap boleh.
+- Isolasi: semua baca/tulis difilter `user_id`; ID milik pengguna lain → 404.
+
+### 15.5 Endpoint
+
+Katalog lengkap dengan field ada di `src/lib/apiKatalog.ts` (grup "Utang & Piutang"). Ringkas:
+
+| Method & path | Fungsi |
+|---|---|
+| `GET /utang?arah=&status=&sumber=` | `{ ringkasan: { totalUtang, totalPiutang, jumlahJatuhTempo, jumlahTerlambat }, items[] }` |
+| `GET /utang/pengingat?tanggal=` | cicilan/jatuh tempo manual yang masuk jendela `ingatkanHMin` atau terlambat |
+| `POST /utang/pratinjau-jadwal` | jadwal tanpa menyimpan |
+| `POST /utang`, `GET/PUT/DELETE /utang/{id}` | CRUD utang manual |
+| `POST /utang/cicilan/{id}/bayar` | bayar cicilan (`akunId`, `tanggal?`) |
+| `DELETE /utang/cicilan/{id}/bayar` | batalkan pembayaran terakhir |
+| `POST /utang/{id}/bayar` | bayar bebas (`nominal`, `akunId`, `tanggal?`) |
+| `POST /utang/{id}/lunasi` | lunasi dipercepat (`akunId`, `tanggal?`) |
+| `GET /dashboard` | + blok `utang: { totalUtang, totalPiutang, jumlahJatuhTempo, jumlahTerlambat }` |
+
+**Daftar gabungan**: `manual` dari tabel `Utang`; `split` dari `SplitPeserta` milik pengguna yang bukan `saya` dan belum `lunas` (piutang); `qris` dari `TagihanQris` belum lunas (piutang); `trip` dari saran transfer trip yang melibatkan peserta `saya` (arah sesuai siapa mentransfer ke siapa; hitungan dari `services/trip.ts`). Item non-manual read-only, tidak disalin; id = id sumber (trip: `<tripId>:<idPesertaLawan>`), `rujukan: { tipe, id }` menunjuk sumber. Selesai/lunas di sumbernya → hilang dari daftar.
+
+Validasi field → 400 ProblemDetails (`errors` camelCase); aturan bisnis → 409/422.
+
+### 15.6 Skenario uji (Vitest, `tests/utang*.test.ts`)
+
+| # | Skenario | Hasil |
+|---|---|---|
+| U1 | Buat utang `catatSaldo` | Transaksi `UTANG_TERIMA` terbentuk, saldo akun naik, total masuk periode tidak naik |
+| U2 | Piutang, saldo kurang | 201 dengan `peringatan[]` |
+| U3 | Jadwal flat & anuitas | Tersimpan sesuai fungsi hitung, jumlah baris = tenor; pratinjau tidak menyimpan |
+| U4 | Bayar cicilan | Dua transaksi (pokok + bunga); bunga masuk anggaran, pokok tidak |
+| U5 | Bayar cicilan melompat urutan | 409 |
+| U6 | Batalkan pembayaran | Terakhir: transaksi terhapus, bunga = `bunga_jadwal`; bukan terakhir: 409 |
+| U7 | Bayar bebas melebihi sisa | 422; sisa & status turunan benar; lunas saat sisa 0 |
+| U8 | Lunasi dipercepat | Bunga hanya untuk cicilan jatuh tempo; atomik (gagal di tengah → tidak ada perubahan) |
+| U9 | Edit pokok | Setelah ada pembayaran 409; sebelum: jadwal & transaksi awal ikut berubah |
+| U10 | Hapus utang | Berpembayaran 409; tanpa pembayaran bersih (cicilan & transaksi hilang) |
+| U11 | Transaksi kategori sistem utang | `PUT/DELETE /transaksi/{id}` 409; `POST /transaksi` ditolak; label bulk boleh |
+| U12 | Daftar gabungan | Split belum lunas, QRIS menunggu, saran trip tampil read-only dengan `rujukan` benar; setelah lunas hilang |
+| U13 | `GET /utang/pengingat` | H-min, terlambat, tgl 31 di Februari |
+| U14 | Isolasi pengguna | ID milik user lain → 404 |
+| U15 | `GET /dashboard` | Memuat blok `utang`, field lama tidak berubah |
