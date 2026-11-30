@@ -19,6 +19,7 @@ import { split } from "./routes/split.js";
 import { trip } from "./routes/trip.js";
 import { tagihanQris } from "./routes/tagihan-qris.js";
 import { tabungan } from "./routes/tabungan.js";
+import { utang } from "./routes/utang.js";
 import { transaksi } from "./routes/transaksi.js";
 import type { Store } from "./db/store.js";
 
@@ -74,6 +75,7 @@ export function createApp(deps: Partial<AppDeps> = {}) {
   app.route("/trip", trip);
   app.route("/pengaturan", pengaturan);
   app.route("/tagihan-qris", tagihanQris);
+  app.route("/utang", utang);
 
   app.notFound((c) => problem(c, 404, "Endpoint tidak ditemukan."));
   app.onError((err, c) => problemFromError(c, err));
