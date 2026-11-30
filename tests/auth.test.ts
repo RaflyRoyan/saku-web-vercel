@@ -24,7 +24,7 @@ describe("T1 · setup awal", () => {
 
     const { Kategori } = await store.read(["Kategori"]);
     const kode = Kategori.map((r) => r.data.kode_sistem).filter(Boolean);
-    expect(kode.sort()).toEqual(["BIAYA_ADMIN", "PATUNGAN", "SETOR_TABUNGAN", "TARIK_TABUNGAN"]);
+    expect(kode.sort()).toEqual(["BIAYA_ADMIN", "BUNGA_PIUTANG", "BUNGA_UTANG", "PATUNGAN", "PIUTANG_BERI", "PIUTANG_TERIMA", "SETOR_TABUNGAN", "TARIK_TABUNGAN", "UTANG_BAYAR", "UTANG_TERIMA"]);
 
     // Setup ulang tidak menggandakan kategori sistem (sudah ada)
     expect((await a.get("/auth/me")).body.username).toBe("admin");
