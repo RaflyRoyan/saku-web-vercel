@@ -66,6 +66,20 @@ export const utangBody = z.object({
   aktif: z.boolean({ error: "Aktif harus true/false." }).default(true),
 });
 
+const akunBayar = z.string({ error: "Akun wajib dipilih." }).trim().min(1, { error: "Akun wajib dipilih." });
+
+/** Bayar satu cicilan atau lunasi sisa. Tanggal kosong = hari ini. */
+export const bayarBody = z.object({ tanggal: tanggalSchema.optional(), akunId: akunBayar });
+
+/** Bayar bebas untuk utang tanpa cicilan. */
+export const bayarBebasBody = bayarBody.extend({
+  nominal: z
+    .number({ error: "Nominal harus berupa angka." })
+    .int({ error: "Nominal harus bilangan bulat." })
+    .gt(0, { error: "Nominal harus lebih dari 0." })
+    .max(MAKS, { error: "Nominal terlalu besar." }),
+});
+
 export type PratinjauBody = z.infer<typeof pratinjauBody>;
 export type UtangBody = z.infer<typeof utangBody>;
 
@@ -183,6 +197,13 @@ export async function pastikanKategoriUtang(store: Store, kategori: Row<"Kategor
   if ([...KODE_UTANG].every((k) => ada.has(k))) return kategori;
   await ensureKategoriSistem(store, kategori, by, clock);
   return rowsOf(await store.read(["Kategori"]), "Kategori");
+}
+
+/** Deskripsi transaksi pembayaran. `urutan` = "(k/n)" untuk cicilan, kosong untuk pembayaran bebas. */
+export function deskripsiBayar(u: U, jenis: "pokok" | "bunga", urutan = ""): string {
+  const akhir = urutan ? ` ${urutan}` : "";
+  if (jenis === "bunga") return `Bunga ${u.arah} ${u.pihak}${akhir}`;
+  return `${u.arah === "utang" ? "Bayar utang" : "Terima cicilan"} ${u.pihak}${akhir}`;
 }
 
 export const idKategoriDariKode = (kategori: Row<"Kategori">[], kode: string): string => kategori.find((k) => k.data.kode_sistem === kode)?.data.id ?? "";
