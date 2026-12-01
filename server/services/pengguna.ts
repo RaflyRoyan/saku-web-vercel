@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { passwordProblem } from "../auth/password.js";
-import type { Clock } from "../common/clock.js";
+import { nowWibIso, type Clock } from "../common/clock.js";
 import { AppError } from "../common/errors.js";
-import { newId, newRow, updatedRow, type Row } from "../repositories/rows.js";
+import { newId, newRow, rowsOf, updatedRow, type Row } from "../repositories/rows.js";
 import type { Baris } from "../db/schema.js";
 import type { Operasi, Store } from "../db/store.js";
+import { ensureKelompokBawaan } from "./kelompok.js";
 import { KODE_UTANG } from "./utang-kode.js";
 
 // ---------- Schema body ----------
@@ -74,6 +75,35 @@ export function buildPengguna(
     gagal_login: 0,
     terkunci_sampai: null,
   };
+}
+
+/**
+ * Buat pengguna yang membuat dirinya sendiri (setup admin / daftar mandiri): tulis baris `Pengguna`
+ * (`last_login` = sekarang, `created_by` = id sendiri), lalu pastikan kategori sistem dan kelompok bawaan ada.
+ * `petakanBentrokUsername`: kalau penulisan gagal karena username dipakai pendaftar lain pada saat yang sama
+ * (unique di database), lempar 409 field `username`, bukan 502.
+ */
+export async function buatPenggunaBaru(
+  store: Store,
+  data: { Pengguna: Row<"Pengguna">[]; Kategori: Row<"Kategori">[]; KelompokKategori: Row<"KelompokKategori">[] },
+  input: { username: string; nama: string; peran: "admin" | "user"; passwordHash: string },
+  clock: Clock,
+  opsi: { petakanBentrokUsername?: boolean } = {},
+) {
+  const user = buildPengguna(data.Pengguna, input);
+  user.last_login = nowWibIso(clock);
+  try {
+    await store.append("Pengguna", [newRow("Pengguna", user, user.id, clock)]);
+  } catch (err) {
+    if (opsi.petakanBentrokUsername && err instanceof AppError && err.status === 502) {
+      const terbaru = rowsOf(await store.read(["Pengguna"]), "Pengguna");
+      assertUsernameFree(terbaru, input.username);
+    }
+    throw err;
+  }
+  await ensureKategoriSistem(store, data.Kategori, user.id, clock);
+  await ensureKelompokBawaan(store, data.KelompokKategori, user.id, clock);
+  return user;
 }
 
 const KATEGORI_SISTEM = [

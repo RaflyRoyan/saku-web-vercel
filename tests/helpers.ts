@@ -1,4 +1,4 @@
-import { createApp } from "../server/app";
+import { createApp, type Settings } from "../server/app";
 import { FakeClock } from "../server/common/clock";
 import { createSql } from "../server/db/client";
 import { NAMA_TABEL, SCHEMA, tabelDb, type Baris, type NamaTabel } from "../server/db/schema";
@@ -14,20 +14,28 @@ export async function kosongkanDb() {
 }
 
 /** App + Postgres lokal + clock palsu, dengan client yang menyimpan cookie seperti browser. */
-export function setupTest(start = "2026-10-30T03:00:00Z") {
+export function setupTest(start = "2026-10-30T03:00:00Z", settings: Partial<Settings> = {}) {
   const store = new PostgresStore(sqlTest);
   const clock = new FakeClock(start);
   const app = createApp({
     store: () => store,
     clock,
     // Iterasi kecil supaya test cepat; format hash tetap sama
-    settings: () => ({ jwtSecret: "rahasia-test-minimal-32-karakter-xxxx", jwtExpireDays: 30, passwordIterations: 1000 }),
+    settings: () => ({
+      jwtSecret: "rahasia-test-minimal-32-karakter-xxxx",
+      jwtExpireDays: 30,
+      passwordIterations: 1000,
+      daftarTerbuka: false,
+      kodeUndangan: "",
+      batasDaftarPerJam: 10,
+      ...settings,
+    }),
   });
 
   function client() {
     let cookie = "";
-    async function request(method: string, path: string, body?: unknown, opts: { csrf?: boolean } = {}) {
-      const headers: Record<string, string> = {};
+    async function request(method: string, path: string, body?: unknown, opts: { csrf?: boolean; headers?: Record<string, string> } = {}) {
+      const headers: Record<string, string> = { ...opts.headers };
       if (cookie) headers.Cookie = cookie;
       if (body !== undefined) headers["Content-Type"] = "application/json";
       if (opts.csrf !== false) headers["X-Requested-With"] = "saku";
@@ -46,7 +54,7 @@ export function setupTest(start = "2026-10-30T03:00:00Z") {
     }
     return {
       get: (path: string) => request("GET", path),
-      post: (path: string, body?: unknown, opts?: { csrf?: boolean }) => request("POST", path, body ?? {}, opts),
+      post: (path: string, body?: unknown, opts?: { csrf?: boolean; headers?: Record<string, string> }) => request("POST", path, body ?? {}, opts),
       put: (path: string, body?: unknown) => request("PUT", path, body ?? {}),
       del: (path: string) => request("DELETE", path),
       get cookie() {

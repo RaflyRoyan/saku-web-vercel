@@ -28,6 +28,11 @@ export interface Settings {
   jwtSecret: string;
   jwtExpireDays: number;
   passwordIterations: number;
+  /** Pendaftaran mandiri (`POST /auth/daftar`). Hanya `DAFTAR_TERBUKA="true"` yang membukanya. */
+  daftarTerbuka: boolean;
+  /** Kosong = tanpa kode undangan. */
+  kodeUndangan: string;
+  batasDaftarPerJam: number;
 }
 
 export interface AppDeps {
@@ -41,7 +46,14 @@ export type AppEnv = { Variables: AppDeps & { claims?: Claims } };
 
 const envSettings = (): Settings => {
   const config = getConfig();
-  return { jwtSecret: config.JWT_SECRET, jwtExpireDays: config.JWT_EXPIRE_DAYS, passwordIterations: DEFAULT_ITERATIONS };
+  return {
+    jwtSecret: config.JWT_SECRET,
+    jwtExpireDays: config.JWT_EXPIRE_DAYS,
+    passwordIterations: DEFAULT_ITERATIONS,
+    daftarTerbuka: config.DAFTAR_TERBUKA === "true",
+    kodeUndangan: config.KODE_UNDANGAN ?? "",
+    batasDaftarPerJam: config.BATAS_DAFTAR_PER_JAM,
+  };
 };
 
 /** Test memakai `createApp({ store: () => storeTest, clock: new FakeClock(...), settings })` (lihat tests/helpers.ts). */

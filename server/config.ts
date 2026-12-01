@@ -14,6 +14,16 @@ const envSchema = z.object({
     .int({ error: "JWT_EXPIRE_DAYS harus bilangan bulat." })
     .positive({ error: "JWT_EXPIRE_DAYS harus lebih dari 0." })
     .default(30),
+  DAFTAR_TERBUKA: z.string().optional(),
+  KODE_UNDANGAN: z.string().optional(),
+  BATAS_DAFTAR_PER_JAM: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.coerce
+      .number({ error: "BATAS_DAFTAR_PER_JAM harus berupa angka." })
+      .int({ error: "BATAS_DAFTAR_PER_JAM harus bilangan bulat." })
+      .positive({ error: "BATAS_DAFTAR_PER_JAM harus lebih dari 0." })
+      .default(10),
+  ),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

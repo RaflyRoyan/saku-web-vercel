@@ -1,17 +1,17 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.js";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { loadSession, requireAuth } from "../auth/session.js";
 import { clearToken, issueToken } from "../auth/token.js";
 import { nowWibIso, toWibIso } from "../common/clock.js";
-import { AppError } from "../common/errors.js";
-import { jsonBody } from "../common/validation.js";
-import { newRow, rowsOf, updatedRow } from "../repositories/rows.js";
-import { ensureKelompokBawaan } from "../services/kelompok.js";
+import { AppError, validationError } from "../common/errors.js";
+import { fieldErrors, jsonBody } from "../common/validation.js";
+import { rowsOf, updatedRow } from "../repositories/rows.js";
 import {
-  buildPengguna,
-  ensureKategoriSistem,
+  assertUsernameFree,
+  buatPenggunaBaru,
   findByUsername,
   namaSchema,
   passwordSchema,
@@ -36,7 +36,10 @@ export const auth = new Hono<AppEnv>();
 
 auth.get("/status", async (c) => {
   const { Pengguna } = await c.var.store().read(["Pengguna"]);
-  return c.json({ perluSetup: rowsOf({ Pengguna }, "Pengguna").length === 0 });
+  const perluSetup = rowsOf({ Pengguna }, "Pengguna").length === 0;
+  const { daftarTerbuka, kodeUndangan } = c.var.settings();
+  const bolehDaftar = daftarTerbuka && !perluSetup;
+  return c.json({ perluSetup, bolehDaftar, perluKodeUndangan: bolehDaftar && kodeUndangan !== "" });
 });
 
 auth.post(
@@ -50,16 +53,63 @@ auth.post(
     if (existing.length) throw new AppError(409, "Setup awal sudah dilakukan.");
 
     const passwordHash = await hashPassword(body.password, c.var.settings().passwordIterations);
-    const user = buildPengguna(existing, { username: body.username, nama: body.nama, peran: "admin", passwordHash });
-    user.last_login = nowWibIso(c.var.clock);
-    await store.append("Pengguna", [newRow("Pengguna", user, user.id, c.var.clock)]);
-    await ensureKategoriSistem(store, data.Kategori, user.id, c.var.clock);
-    await ensureKelompokBawaan(store, rowsOf(data, "KelompokKategori"), user.id, c.var.clock);
+    const user = await buatPenggunaBaru(
+      store,
+      { Pengguna: existing, Kategori: data.Kategori, KelompokKategori: rowsOf(data, "KelompokKategori") },
+      { username: body.username, nama: body.nama, peran: "admin", passwordHash },
+      c.var.clock,
+    );
 
     const expiresAt = await issueToken(c, user);
     return c.json({ pengguna: toDto(user), expiresAt }, 201);
   },
 );
+
+const JAM_MS = 60 * 60 * 1000;
+const sha256 = (v: string) => createHash("sha256").update(v).digest();
+const daftarSchema = z.object({ username: usernameSchema, password: passwordSchema, nama: namaSchema });
+
+// Publik: tanpa jsonBody supaya gerbang (409/403/429) selalu jalan sebelum body divalidasi
+auth.post("/daftar", async (c) => {
+  const store = c.var.store();
+  const { daftarTerbuka, kodeUndangan, batasDaftarPerJam, passwordIterations } = c.var.settings();
+  const data = await store.read(["Pengguna", "Kategori", "KelompokKategori"]);
+  const existing = rowsOf(data, "Pengguna");
+  if (existing.length === 0) throw new AppError(409, "Lakukan setup admin terlebih dahulu.");
+  if (!daftarTerbuka) throw new AppError(403, "Pendaftaran sedang ditutup. Minta admin membuatkan akun.");
+
+  // Dihitung dan di-commit sendiri sebelum apa pun ditulis, supaya kegagalan tidak menghapus hitungan
+  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "tidak-dikenal";
+  if ((await store.hitungBatas(`daftar:${ip}`, c.var.clock.now(), JAM_MS)) > batasDaftarPerJam) {
+    throw new AppError(429, "Terlalu banyak pendaftaran. Coba lagi nanti.");
+  }
+
+  const raw: unknown = await c.req.json().catch(() => undefined);
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new AppError(400, "Format data tidak valid.");
+  const parsed = daftarSchema.safeParse(raw);
+  if (!parsed.success) throw validationError(fieldErrors(parsed.error));
+  const body = parsed.data;
+
+  if (kodeUndangan !== "") {
+    const kirim = (raw as { kodeUndangan?: unknown }).kodeUndangan;
+    // Hash dulu: timingSafeEqual butuh panjang sama dan tidak membocorkan panjang kode
+    const cocok = typeof kirim === "string" && timingSafeEqual(sha256(kirim), sha256(kodeUndangan));
+    if (!cocok) throw new AppError(400, "Kode undangan salah.", { kodeUndangan: ["Kode undangan salah."] });
+  }
+
+  assertUsernameFree(existing, body.username);
+
+  const passwordHash = await hashPassword(body.password, passwordIterations);
+  const user = await buatPenggunaBaru(
+    store,
+    { Pengguna: existing, Kategori: data.Kategori, KelompokKategori: rowsOf(data, "KelompokKategori") },
+    { username: body.username, nama: body.nama, peran: "user", passwordHash },
+    c.var.clock,
+    { petakanBentrokUsername: true },
+  );
+  const expiresAt = await issueToken(c, user);
+  return c.json({ pengguna: toDto(user), expiresAt }, 201);
+});
 
 auth.post(
   "/login",

@@ -8,7 +8,7 @@ describe("T1 · setup awal", () => {
   it("kedua kalinya 409, kategori sistem tersedia", async () => {
     const { client, store } = setupTest();
     const a = client();
-    expect((await a.get("/auth/status")).body).toEqual({ perluSetup: true });
+    expect((await a.get("/auth/status")).body).toEqual({ perluSetup: true, bolehDaftar: false, perluKodeUndangan: false });
 
     const first = await a.post("/auth/setup", ADMIN);
     expect(first.status).toBe(201);
@@ -20,7 +20,7 @@ describe("T1 · setup awal", () => {
 
     const second = await client().post("/auth/setup", { ...ADMIN, username: "lain" });
     expect(second.status).toBe(409);
-    expect((await a.get("/auth/status")).body).toEqual({ perluSetup: false });
+    expect((await a.get("/auth/status")).body).toEqual({ perluSetup: false, bolehDaftar: false, perluKodeUndangan: false });
 
     const { Kategori } = await store.read(["Kategori"]);
     const kode = Kategori.map((r) => r.data.kode_sistem).filter(Boolean);
