@@ -69,7 +69,7 @@ Satu milestone = satu merge ke `main` = satu production deploy.
 
 **Backend**
 - [ ] Hash PBKDF2, JWT cookie, middleware auth (cek `aktif` + `versi_token`), middleware CSRF
-- [ ] `GET /auth/status`, `POST /auth/setup` (pastikan 2 kategori sistem ada di `Kategori`), `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `PUT /auth/password`, `PUT /auth/profil`
+- [ ] `GET /auth/status`, `POST /auth/setup` (pastikan 2 kategori sistem ada di `Kategori`), `POST /auth/daftar` (pendaftaran mandiri, tertutup default), `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `PUT /auth/password`, `PUT /auth/profil`
 - [ ] Lockout di sheet
 - [ ] Endpoint admin `/pengguna` (spec §10.2), aturan "minimal 1 admin aktif"
 

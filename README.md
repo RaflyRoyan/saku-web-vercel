@@ -48,6 +48,9 @@ Buka aplikasi, lalu buat admin pertama di halaman **Setup Awal** (hanya muncul s
 | `GOOGLE_PRIVATE_KEY` | mode google | `private_key` dari file JSON service account, termasuk `-----BEGIN PRIVATE KEY-----`. Boleh dengan `\n` literal |
 | `JWT_SECRET` | ya | Minimal 32 karakter acak, mis. `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
 | `JWT_EXPIRE_DAYS` | | Masa berlaku sesi dalam hari (default 30) |
+| `DAFTAR_TERBUKA` | | Kosong = pendaftaran mandiri ditutup (default). Hanya nilai persis `true` yang membukanya (`TRUE`, `1` = tertutup) |
+| `KODE_UNDANGAN` | | Kode yang wajib dikirim pendaftar. Kosong = tanpa kode |
+| `BATAS_DAFTAR_PER_JAM` | | Maksimal percobaan daftar per IP per jam (default 10) |
 
 Jangan commit `.env` atau file JSON service account.
 

@@ -48,7 +48,7 @@ export const KATALOG: Endpoint[] = [
   },
 
   // ── Auth
-  { id: "auth-status", grup: "Auth", method: "GET", path: "/auth/status", judul: "Status setup", ket: "Apakah setup admin pertama sudah dilakukan.", akses: "publik", respons: "`{ perluSetup: boolean }`" },
+  { id: "auth-status", grup: "Auth", method: "GET", path: "/auth/status", judul: "Status setup", ket: "Apakah setup admin pertama sudah dilakukan dan apakah pendaftaran mandiri dibuka.", akses: "publik", respons: "`{ perluSetup, bolehDaftar, perluKodeUndangan }` (semuanya boolean)" },
   {
     id: "auth-setup",
     grup: "Auth",
@@ -64,6 +64,24 @@ export const KATALOG: Endpoint[] = [
     ],
     contoh: { username: "admin", password: "********", nama: "Admin" },
     respons: "201 `{ pengguna, expiresAt }` + cookie `saku_token`. 409 kalau sudah pernah setup.",
+  },
+  {
+    id: "auth-daftar",
+    grup: "Auth",
+    method: "POST",
+    path: "/auth/daftar",
+    judul: "Daftar akun sendiri",
+    ket: "Tertutup secara default (env DAFTAR_TERBUKA). Peran selalu user. Maksimal BATAS_DAFTAR_PER_JAM percobaan per IP per jam.",
+    akses: "publik",
+    field: [
+      { nama: "username", ket: "3–30 huruf kecil/angka/._", wajib: true },
+      { nama: "password", ket: "Minimal 8 karakter, huruf dan angka", wajib: true },
+      { nama: "nama", ket: "Nama tampilan, maksimal 50 karakter", wajib: true },
+      { nama: "kodeUndangan", ket: "Wajib kalau status.perluKodeUndangan", wajib: false },
+    ],
+    contoh: { username: "sari", password: "********", nama: "Sari", kodeUndangan: "" },
+    respons: "201 `{ pengguna, expiresAt }` + cookie `saku_token`. 409 belum setup / username dipakai, 403 ditutup, 429 batas percobaan, 400 error per field (termasuk `kodeUndangan`).",
+    awas: "Membuat akun baru dan mengganti sesi di browser ini.",
   },
   {
     id: "auth-login",

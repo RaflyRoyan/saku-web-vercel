@@ -393,6 +393,7 @@ Tepat satu dari `kelompok_id` / `kategori_id` terisi; unik per (periode_id, kelo
 | Langkah | Detail |
 |---|---|
 | Setup awal | `GET /api/auth/status` → `{ "perluSetup": true }` kalau sheet Pengguna kosong. `POST /api/auth/setup` membuat **admin pertama**. Hanya bisa dipanggil **sekali**: kalau sudah ada pengguna → 409. Kategori default ikut disalin. |
+| Daftar mandiri | `POST /api/auth/daftar` `{username, password, nama, kodeUndangan?}` → 201 `{ pengguna, expiresAt }` + cookie, peran selalu `user`. Tertutup kecuali env `DAFTAR_TERBUKA=true`; `KODE_UNDANGAN` (opsional) mewajibkan kode; maksimal `BATAS_DAFTAR_PER_JAM` (default 10) percobaan per IP per jam (tabel `batas_akses`). Urutan: belum setup 409 → ditutup 403 → batas 429 → validasi 400 → kode 400 (`kodeUndangan`) → username dipakai 409. |
 | Login | `POST /api/auth/login` `{username, password}` → `{ token, expiresAt, pengguna }`. Update `last_login`. |
 | Request | Header `Authorization: Bearer <token>`. Semua `/api/*` wajib token **kecuali** `auth/status`, `auth/setup`, dan `auth/login`. |
 | Token | JWT HS256 dengan claim `sub` = user id, `role` = peran, `ver` = versi_token, `name` = nama. Berlaku `JWT_EXPIRE_DAYS` hari. |
@@ -614,8 +615,9 @@ Semua endpoint di bawah `/api` wajib token, kecuali yang ditandai 🔓.
 
 | Method | Path | Body / Query | Response |
 |---|---|---|---|
-| GET 🔓 | `/api/auth/status` | | `{ perluSetup }` |
+| GET 🔓 | `/api/auth/status` | | `{ perluSetup, bolehDaftar, perluKodeUndangan }` |
 | POST 🔓 | `/api/auth/setup` | `{ username, password, nama }` | 201 `{ token, expiresAt, pengguna }` |
+| POST 🔓 | `/api/auth/daftar` | `{ username, password, nama, kodeUndangan? }` | 201 `{ pengguna, expiresAt }` + cookie (peran `user`) |
 | POST 🔓 | `/api/auth/login` | `{ username, password }` | `{ token, expiresAt, pengguna }` |
 | GET | `/api/auth/me` | | `pengguna` |
 | PUT | `/api/auth/password` | `{ passwordLama, passwordBaru }` | `{ token, expiresAt }` |
