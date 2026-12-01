@@ -5,6 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { loadSession, requireAuth } from "../auth/session.js";
 import { clearToken, issueToken } from "../auth/token.js";
+import { kunciIp } from "../common/ip.js";
 import { nowWibIso, toWibIso } from "../common/clock.js";
 import { AppError, validationError } from "../common/errors.js";
 import { fieldErrors, jsonBody } from "../common/validation.js";
@@ -39,7 +40,7 @@ auth.get("/status", async (c) => {
   const perluSetup = rowsOf({ Pengguna }, "Pengguna").length === 0;
   const { daftarTerbuka, kodeUndangan } = c.var.settings();
   const bolehDaftar = daftarTerbuka && !perluSetup;
-  return c.json({ perluSetup, bolehDaftar, perluKodeUndangan: bolehDaftar && kodeUndangan !== "" });
+  return c.json({ perluSetup, bolehDaftar, perluKodeUndangan: bolehDaftar && kodeUndangan.trim() !== "" });
 });
 
 auth.post(
@@ -73,13 +74,13 @@ const daftarSchema = z.object({ username: usernameSchema, password: passwordSche
 auth.post("/daftar", async (c) => {
   const store = c.var.store();
   const { daftarTerbuka, kodeUndangan, batasDaftarPerJam, passwordIterations } = c.var.settings();
-  const data = await store.read(["Pengguna", "Kategori", "KelompokKategori"]);
-  const existing = rowsOf(data, "Pengguna");
+  // Gerbang hanya butuh Pengguna; tabel lain dibaca setelah semua gerbang lolos
+  const existing = rowsOf(await store.read(["Pengguna"]), "Pengguna");
   if (existing.length === 0) throw new AppError(409, "Lakukan setup admin terlebih dahulu.");
   if (!daftarTerbuka) throw new AppError(403, "Pendaftaran sedang ditutup. Minta admin membuatkan akun.");
 
   // Dihitung dan di-commit sendiri sebelum apa pun ditulis, supaya kegagalan tidak menghapus hitungan
-  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "tidak-dikenal";
+  const ip = kunciIp(c.req.header("x-forwarded-for"));
   if ((await store.hitungBatas(`daftar:${ip}`, c.var.clock.now(), JAM_MS)) > batasDaftarPerJam) {
     throw new AppError(429, "Terlalu banyak pendaftaran. Coba lagi nanti.");
   }
@@ -90,19 +91,21 @@ auth.post("/daftar", async (c) => {
   if (!parsed.success) throw validationError(fieldErrors(parsed.error));
   const body = parsed.data;
 
-  if (kodeUndangan !== "") {
+  const kode = kodeUndangan.trim(); // spasi/newline hasil salin-tempel env atau keyboard HP tidak boleh menggagalkan
+  if (kode !== "") {
     const kirim = (raw as { kodeUndangan?: unknown }).kodeUndangan;
     // Hash dulu: timingSafeEqual butuh panjang sama dan tidak membocorkan panjang kode
-    const cocok = typeof kirim === "string" && timingSafeEqual(sha256(kirim), sha256(kodeUndangan));
+    const cocok = typeof kirim === "string" && timingSafeEqual(sha256(kirim.trim()), sha256(kode));
     if (!cocok) throw new AppError(400, "Kode undangan salah.", { kodeUndangan: ["Kode undangan salah."] });
   }
 
   assertUsernameFree(existing, body.username);
 
   const passwordHash = await hashPassword(body.password, passwordIterations);
+  const master = await store.read(["Kategori", "KelompokKategori"]);
   const user = await buatPenggunaBaru(
     store,
-    { Pengguna: existing, Kategori: data.Kategori, KelompokKategori: rowsOf(data, "KelompokKategori") },
+    { Pengguna: existing, Kategori: master.Kategori, KelompokKategori: rowsOf(master, "KelompokKategori") },
     { username: body.username, nama: body.nama, peran: "user", passwordHash },
     c.var.clock,
     { petakanBentrokUsername: true },

@@ -4,12 +4,13 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Button } from "../components/ui/Button";
 import { Input, PasswordInput } from "../components/ui/Input";
 import { ErrorState, Skeleton } from "../components/ui/States";
-import { useAuthStatus, useSetSession, type AuthResponse } from "../hooks/useAuth";
+import { useAuthStatus, useMe, useSetSession, type AuthResponse } from "../hooks/useAuth";
 import { ApiError, send } from "../lib/api";
 
 export default function DaftarPage() {
   const navigate = useNavigate();
   const status = useAuthStatus();
+  const me = useMe(status.data?.perluSetup === false);
   const setSession = useSetSession();
   const [form, setForm] = useState({ nama: "", username: "", password: "", ulangi: "", kodeUndangan: "" });
   const [ulangiError, setUlangiError] = useState<string>();
@@ -29,12 +30,17 @@ export default function DaftarPage() {
     },
   });
 
+  if (me.data) return <Navigate to="/" replace />;
   if (status.isPending) return <Skeleton className="h-96" />;
   if (status.isError) return <ErrorState error={status.error} onRetry={() => status.refetch()} />;
   if (status.data.perluSetup) return <Navigate to="/setup" replace />;
   if (!status.data.bolehDaftar) return <Navigate to="/login" replace />;
 
   const err = daftar.error instanceof ApiError ? daftar.error : null;
+  // Status di-cache seumur tab: kalau kode undangan baru diwajibkan, kolomnya tetap ditampilkan saat server menolaknya
+  const kodeDitolak = Boolean(err?.errors?.kodeUndangan);
+  const tampilKode = status.data.perluKodeUndangan || kodeDitolak;
+  const pesanUmum = err && (!err.errors || !(err.errors.nama || err.errors.username || err.errors.password || kodeDitolak));
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
 
@@ -83,7 +89,7 @@ export default function DaftarPage() {
         error={ulangiError}
         required
       />
-      {status.data.perluKodeUndangan && (
+      {tampilKode && (
         <Input
           label="Kode undangan"
           autoComplete="off"
@@ -95,7 +101,7 @@ export default function DaftarPage() {
           required
         />
       )}
-      {err && !err.errors && (
+      {err && pesanUmum && (
         <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-keluar">
           {err.title}
         </p>

@@ -45,6 +45,8 @@ export function useSetSession() {
   const qc = useQueryClient();
   return (res: AuthResponse) => {
     qc.setQueryData(authKeys.status, (lama: object | undefined) => ({ ...lama, perluSetup: false }));
+    // bolehDaftar/perluKodeUndangan dari sebelum setup sudah basi
+    void qc.invalidateQueries({ queryKey: authKeys.status });
     qc.setQueryData(authKeys.me, res.pengguna);
   };
 }
