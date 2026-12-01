@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "../components/ui/Button";
 import { Input, PasswordInput } from "../components/ui/Input";
 import { Skeleton } from "../components/ui/States";
@@ -67,6 +67,14 @@ export default function LoginPage() {
       <Button type="submit" block loading={login.isPending} disabled={!username || !password}>
         Masuk
       </Button>
+      {status.data?.bolehDaftar && (
+        <p className="text-center text-sm text-stone-500">
+          Belum punya akun?{" "}
+          <Link to="/daftar" className="font-semibold text-brand-700 underline">
+            Buat akun
+          </Link>
+        </p>
+      )}
     </form>
   );
 }

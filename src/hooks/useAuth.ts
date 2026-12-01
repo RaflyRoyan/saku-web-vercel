@@ -24,7 +24,7 @@ export const authKeys = {
 export function useAuthStatus() {
   return useQuery({
     queryKey: authKeys.status,
-    queryFn: () => api<{ perluSetup: boolean }>("/auth/status"),
+    queryFn: () => api<{ perluSetup: boolean; bolehDaftar?: boolean; perluKodeUndangan?: boolean }>("/auth/status"),
     staleTime: Infinity,
   });
 }
@@ -44,7 +44,7 @@ export function useMe(enabled = true) {
 export function useSetSession() {
   const qc = useQueryClient();
   return (res: AuthResponse) => {
-    qc.setQueryData(authKeys.status, { perluSetup: false });
+    qc.setQueryData(authKeys.status, (lama: object | undefined) => ({ ...lama, perluSetup: false }));
     qc.setQueryData(authKeys.me, res.pengguna);
   };
 }

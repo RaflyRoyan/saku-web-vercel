@@ -3,6 +3,7 @@ import AppLayout from "./components/layout/AppLayout";
 import AuthLayout from "./components/layout/AuthLayout";
 import SetupPage from "./pages/SetupPage";
 import LoginPage from "./pages/LoginPage";
+import DaftarPage from "./pages/DaftarPage";
 import DashboardPage from "./pages/DashboardPage";
 import TransaksiFormPage from "./pages/TransaksiFormPage";
 import AkunPage from "./pages/AkunPage";
@@ -40,6 +41,7 @@ export default function App() {
         <Route element={<AuthLayout />}>
           <Route path="/setup" element={<SetupPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/daftar" element={<DaftarPage />} />
         </Route>
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
