@@ -44,6 +44,11 @@ export interface Store {
   batch(ops: readonly Operasi[]): Promise<void>;
   /** Nama kolom per tabel di schema `public`, untuk health check. */
   kolomTabel(): Promise<Record<string, string[]>>;
+  /**
+   * Hitung satu percobaan untuk `kunci` dan kembalikan jumlahnya dalam jendela `jendelaMs` (mulai dari percobaan pertama).
+   * Commit sendiri, terpisah dari transaksi lain, supaya tidak ikut rollback. `sekarang` dari Clock aplikasi.
+   */
+  hitungBatas(kunci: string, sekarang: Date, jendelaMs: number): Promise<number>;
 }
 
 type Nilai = string | number | boolean | null;
@@ -163,6 +168,19 @@ export class PostgresStore implements Store {
     const hasil: Record<string, string[]> = {};
     for (const r of rows) (hasil[String(r.table_name)] ??= []).push(String(r.column_name));
     return hasil;
+  }
+
+  async hitungBatas(kunci: string, sekarang: Date, jendelaMs: number): Promise<number> {
+    const iso = sekarang.toISOString();
+    const detik = jendelaMs / 1000;
+    return this.jalankan(async () => {
+      await this.sql`delete from batas_akses where sejak < ${iso}::timestamptz - make_interval(secs => ${detik})`;
+      const [row] = await this.sql`
+        insert into batas_akses (kunci, jumlah, sejak) values (${kunci}, 1, ${iso}::timestamptz)
+        on conflict (kunci) do update set jumlah = batas_akses.jumlah + 1
+        returning jumlah`;
+      return Number(row.jumlah);
+    });
   }
 
   async batch(ops: readonly Operasi[]): Promise<void> {

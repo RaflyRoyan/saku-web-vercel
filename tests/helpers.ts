@@ -10,7 +10,7 @@ export const sqlTest = createSql(DATABASE_URL_TEST);
 
 /** Kosongkan semua tabel aplikasi. Dipanggil sebelum tiap test (tests/setup-db.ts). */
 export async function kosongkanDb() {
-  await sqlTest.unsafe(`truncate ${NAMA_TABEL.map(tabelDb).join(", ")} restart identity cascade`);
+  await sqlTest.unsafe(`truncate ${[...NAMA_TABEL.map(tabelDb), "batas_akses"].join(", ")} restart identity cascade`);
 }
 
 /** App + Postgres lokal + clock palsu, dengan client yang menyimpan cookie seperti browser. */
