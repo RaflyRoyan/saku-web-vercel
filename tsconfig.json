@@ -1,5 +1,16 @@
 {
   "files": [],
+  "compilerOptions": {
+    // Hanya dibaca Vercel saat mengompilasi api/index.ts (tsconfig.json root). Samakan dengan tsconfig.server.json,
+    // kalau tidak Vercel memakai opsi default (non-strict, lib lama) dan log build penuh error tipe palsu.
+    "target": "es2023",
+    "lib": ["ES2023"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "skipLibCheck": true,
+    "strict": true
+  },
   "references": [
     { "path": "./tsconfig.app.json" },
     { "path": "./tsconfig.node.json" },
