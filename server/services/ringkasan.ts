@@ -2,7 +2,7 @@ import type { Row } from "../repositories/rows.js";
 import type { PilihanAkun } from "./akun-pengguna.js";
 import { periodeDto, type PeriodeDto } from "./periode.js";
 import { perKelompok, type PerKelompok } from "./kelompok.js";
-import { idKategoriKode, KODE_UTANG_POKOK } from "./utang-kode.js";
+import { idKategoriKode, KODE_TALANGAN, KODE_UTANG_POKOK } from "./utang-kode.js";
 
 export interface PerKategori {
   kategoriId: string;
@@ -25,6 +25,10 @@ export interface RingkasanAkun {
   utangMasuk: number;
   /** Pokok pinjaman yang keluar (bayar utang / beri pinjaman). Bukan pengeluaran, tapi mengurangi saldo. */
   utangKeluar: number;
+  /** Talangan split/trip yang kembali (Patungan). Bukan pemasukan, tapi menambah saldo. */
+  talanganMasuk: number;
+  /** Bagian orang lain di split/trip yang dibayar dulu (Talangan). Bukan pengeluaran, tapi mengurangi saldo. */
+  talanganKeluar: number;
   biayaAdmin: number;
   transferMasuk: number;
   transferKeluar: number;
@@ -83,6 +87,7 @@ export function hitungRingkasan(
   const biayaAdminId = biayaAdminKat?.id ?? "BIAYA_ADMIN";
   const setorId = kategori.find((k) => k.data.kode_sistem === "SETOR_TABUNGAN")?.data.id;
   const pokokUtang = idKategoriKode(kategori, KODE_UTANG_POKOK);
+  const talangan = idKategoriKode(kategori, KODE_TALANGAN);
   const nama = (id: string) => namaKategori.get(id) ?? (id === biayaAdminId ? "Biaya Admin Bank" : "Tanpa kategori");
 
   const perAkun = new Map<string, RingkasanAkun & { kat: KategoriCounter }>();
@@ -100,6 +105,8 @@ export function hitungRingkasan(
         ditabung: 0,
         utangMasuk: 0,
         utangKeluar: 0,
+        talanganMasuk: 0,
+        talanganKeluar: 0,
         biayaAdmin: 0,
         transferMasuk: 0,
         transferKeluar: 0,
@@ -132,6 +139,9 @@ export function hitungRingkasan(
     if (t.tipe !== "transfer" && pokokUtang.has(t.kategori_id)) {
       if (t.tipe === "masuk") asal.utangMasuk += nominal;
       else asal.utangKeluar += nominal;
+    } else if (t.tipe !== "transfer" && talangan.has(t.kategori_id)) {
+      if (t.tipe === "masuk") asal.talanganMasuk += nominal;
+      else asal.talanganKeluar += nominal;
     } else if (t.tipe === "masuk") {
       asal.masuk += nominal;
       pemasukan.add(t.kategori_id, nominal);
@@ -164,7 +174,7 @@ export function hitungRingkasan(
     r.nama = a.nama;
     r.jenis = a.jenis;
     r.aktif = a.aktif;
-    r.saldoAkhir = r.saldoAwal + r.masuk - r.keluar - r.ditabung + r.utangMasuk - r.utangKeluar - r.biayaAdmin + r.transferMasuk - r.transferKeluar;
+    r.saldoAkhir = r.saldoAwal + r.masuk - r.keluar - r.ditabung + r.utangMasuk - r.utangKeluar + r.talanganMasuk - r.talanganKeluar - r.biayaAdmin + r.transferMasuk - r.transferKeluar;
     r.pengeluaranPerKategori = kat.list();
     r.pengeluaranPerKelompok = perKelompok(r.pengeluaranPerKategori, kategori, kelompok);
     daftar.push(r);

@@ -39,11 +39,26 @@ export function LangkahItem({ form, setForm, fe }: { form: FormSplit; setForm: S
               label="Qty"
               inputMode="numeric"
               value={String(it.qty)}
-              onChange={(e) => setItem(i, { qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) })}
+              onChange={(e) => {
+                // Harga satuan tetap, total baris ikut qty
+                const qty = Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1);
+                setItem(i, { qty, harga: Math.round(it.harga / it.qty) * qty });
+              }}
               error={fe?.[`items.${i}.qty`]}
             />
-            <MoneyInput label="Harga total" value={it.harga || null} onChange={(v) => setItem(i, { harga: v ?? 0 })} error={fe?.[`items.${i}.harga`]} />
+            {/* Ditampilkan per unit (sama dengan mobile); yang dikirim tetap harga total baris */}
+            <MoneyInput
+              label="Harga satuan"
+              value={Math.round(it.harga / it.qty) || null}
+              onChange={(v) => setItem(i, { harga: (v ?? 0) * it.qty })}
+              error={fe?.[`items.${i}.harga`]}
+            />
           </div>
+          {it.qty > 1 && it.harga > 0 && (
+            <p className="text-right text-sm text-stone-500">
+              {it.qty} × {formatRupiah(Math.round(it.harga / it.qty))} = <span className="font-semibold text-stone-700">{formatRupiah(it.harga)}</span>
+            </p>
+          )}
         </div>
       ))}
       <Button variant="secondary" onClick={tambah}>

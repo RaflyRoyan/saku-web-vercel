@@ -183,7 +183,7 @@ Aplikasi **gagal start** dengan pesan jelas kalau env wajib kosong.
 | B | user_id | teks | |
 | C | nama | teks | 1–40 karakter, unik per user + tipe (di antara kategori aktif) |
 | D | tipe | teks | `masuk` / `keluar` |
-| E | kode_sistem | teks | kosong, `BIAYA_ADMIN` (keluar), `TARIK_TABUNGAN` (masuk), `SETOR_TABUNGAN` (keluar, setor langsung §7.6a; dibuat otomatis saat pertama dipakai), atau `PATUNGAN` (masuk, pelunasan split bill §7.9; dibuat otomatis saat pertama dipakai kalau belum ada). **Kategori sistem tidak bisa dinonaktifkan, diganti tipenya, atau dibuat manual.** |
+| E | kode_sistem | teks | kosong, `BIAYA_ADMIN` (keluar), `TARIK_TABUNGAN` (masuk), `SETOR_TABUNGAN` (keluar, setor langsung §7.6a; dibuat otomatis saat pertama dipakai), `PATUNGAN` (masuk, pelunasan split bill/trip §7.9; dibuat otomatis saat pertama dipakai kalau belum ada), atau `TALANGAN` (keluar, bagian orang lain di split/trip §7.9b; dibuat otomatis, kategori pengguna bernama sama tidak diambil alih → "Talangan (Sistem)"). `PATUNGAN` & `TALANGAN` = kode arus kas (§7.9b). **Kategori sistem tidak bisa dinonaktifkan, diganti tipenya, atau dibuat manual.** |
 | F | aktif | boolean | |
 | G–J | audit | | |
 | J | kelompok_id | teks | ID `KelompokKategori`. Hanya tipe `keluar`; kosong = kelompok **Lainnya**. Ditaruh setelah audit supaya kolom lama tidak bergeser |
@@ -327,8 +327,9 @@ Tepat satu dari `kelompok_id` / `kategori_id` terisi; unik per (periode_id, kelo
 | I | servis | angka | ≥ 0 |
 | J | diskon | angka | ≥ 0 |
 | K | total | angka | Σ harga item + pajak + servis − diskon, > 0 |
-| L | transaksi_id | teks | transaksi `keluar` sebesar total |
+| L | transaksi_id | teks | transaksi `keluar` bagian saya (kategori pilihan); kosong kalau 0 |
 | M–P | audit | | |
+| Q | transaksi_talangan_id | teks | transaksi `keluar` kategori `TALANGAN` = total − bagian saya; kosong kalau 0 (§7.9b) |
 
 **`SplitItem`**
 
@@ -343,6 +344,7 @@ Tepat satu dari `kelompok_id` / `kategori_id` terisi; unik per (periode_id, kelo
 | G | peserta | teks | ID `SplitPeserta` pemilik, dipisah koma |
 | H | urutan | angka | |
 | I–L | audit | | |
+| M | porsi | teks | unit milik tiap peserta, dipisah koma, sejajar dengan `peserta`; kosong = bagi rata |
 
 **`SplitPeserta`**
 
@@ -358,6 +360,7 @@ Tepat satu dari `kelompok_id` / `kategori_id` terisi; unik per (periode_id, kelo
 | H | transaksi_id | teks | transaksi `masuk` PATUNGAN saat lunas |
 | I | urutan | angka | |
 | J–M | audit | | |
+| N | akun_id | teks | akun uang masuk pilihan peserta saat lunas; kosong = ikut `akun_terima_id` split |
 
 **`Pengaturan`** (per pengguna)
 
@@ -555,14 +558,26 @@ Untuk tanggal acuan `hari` (default hari ini, WIB):
 
 ### 7.9 Split bill
 
-- Pengguna menalangi satu struk lalu menagih bagian peserta lain. Saat dibuat: 1 transaksi `keluar` sebesar `total` dari `akun_id` (deskripsi = nama split), peringatan saldo/anggaran seperti transaksi biasa.
-- **Bagian peserta**: harga tiap item dibagi rata antar pemiliknya; pajak + servis − diskon dibagi sebanding subtotal masing-masing (faktor `total / Σ harga`). Dibulatkan ke rupiah, sisa pembulatan ke peserta `saya`, sehingga Σ bagian = total.
-- Validasi (400 per field): min 1 item; tiap item min 1 pemilik yang valid (`items.{i}.peserta`); min 2 peserta, tepat 1 `saya` (`peserta`); nama dobel atau peserta tanpa item (`peserta.{i}.nama`); total ≤ 0 (`diskon`). Akun pembayar & penerima mengikuti aturan akun §7.1; kategori harus `keluar`.
-- **Lunas**: centang = transaksi `masuk` kategori `PATUNGAN` ke `akun_terima_id`, tanggal default hari ini, deskripsi `"Patungan {split} — {peserta}"`. Uncentang = transaksi itu dihapus. Idempoten. Peserta `saya` → 422.
-- **Edit**: peserta lama dicocokkan lewat `id`; peserta lunas tidak boleh dihapus → 422. Item diganti semua. Transaksi keluar dan transaksi masuk peserta lunas ikut diperbarui (nominal, akun penerima, deskripsi).
-- **Hapus**: split + item + peserta + transaksi keluar + semua transaksi masuknya.
+- Pengguna menalangi satu struk lalu menagih bagian peserta lain. Saat dibuat: keluar sebesar `total` dari `akun_id`, dipecah dua transaksi (§7.9b): bagian saya (`nominal` peserta `saya`, kategori pilihan, deskripsi = nama split) + talangan (sisanya, kategori `TALANGAN`, deskripsi `"Talangan {nama}"`); akun & tanggal sama, nominal 0 tidak dibuat. Peringatan saldo dari total keluar; peringatan anggaran hanya dari bagian saya.
+- Respons: `bagianSaya`, `transaksiId` (bagian saya), `transaksiTalanganId` (null kalau tidak ada).
+- **Bagian peserta**: harga tiap item dibagi rata antar pemiliknya, atau sebanding `porsi` (unit per pemilik: `harga × w / Σw`) kalau dikirim; pajak + servis − diskon dibagi sebanding subtotal masing-masing (faktor `total / Σ harga`). Dibulatkan ke rupiah, sisa pembulatan ke peserta `saya`, sehingga Σ bagian = total.
+- Validasi (400 per field): min 1 item; tiap item min 1 pemilik yang valid (`items.{i}.peserta`); min 2 peserta, tepat 1 `saya` (`peserta`); nama dobel atau peserta tanpa item (`peserta.{i}.nama`); total ≤ 0 (`diskon`). `porsi` (opsional, int 1–9999, sejajar `peserta`): panjang beda → `items.{i}.porsi` "Porsi tidak valid."; Σ ≠ qty → "Jumlah porsi (4) harus sama dengan jumlah item (5)."; tidak dicek kalau `items.{i}.peserta` sudah error. Akun pembayar & penerima mengikuti aturan akun §7.1; kategori harus `keluar`.
+- **Lunas**: centang = transaksi `masuk` kategori `PATUNGAN` ke `akunId` (default `akun_terima_id`), tanggal default hari ini, deskripsi `"Patungan {split} — {peserta}"`. `akunId` divalidasi seperti akun penerima (aktif & dipilih; akun yang sudah tercatat boleh tetap) → 400 `errors.akunId`; disimpan di `split_peserta.akun_id` (kosong kalau tidak dikirim). Sudah lunas: `akunId` sama dengan akun efektif atau tidak dikirim → no-op; beda → transaksi masuk yang sama pindah akun + hitung ulang setor (satu transaksi database). Uncentang = transaksi itu dihapus, `akun_id` dikosongkan. Idempoten. Peserta `saya` → 422.
+- Respons peserta: `akunId`, `akunNama` = akun efektif uang masuk (`akun_id || akun_terima_id`) hanya kalau `lunas && !saya`, selain itu `null`. Item: `porsi: number[] | null`.
+- **Edit**: peserta lama dicocokkan lewat `id`; peserta lunas tidak boleh dihapus → 422. Item diganti semua. Transaksi keluar dan transaksi masuk peserta lunas ikut diperbarui (nominal, akun, deskripsi): akun = `akun_id` peserta kalau ada, selain itu `akunTerimaId` baru. Peserta yang berubah jadi `saya` kehilangan transaksi & `akun_id`. Error akun milik peserta → `peserta.{i}.akun`.
+- Edit juga memperbarui / membuat / menghapus transaksi bagian saya & talangan sesuai nominal baru (ID tetap selama masih ada).
+- **Hapus**: split + item + peserta + transaksi keluar (bagian saya & talangan) + semua transaksi masuknya.
 - Transaksi milik split hanya bisa diubah lewat split bill: `PUT/DELETE /api/transaksi/{id}` → 409 `"Transaksi ini bagian dari split bill {nama}. Ubah lewat halaman Split Bill."`
 - **QRIS**: pengguna menyimpan QRIS statis (merchant) di Pengaturan. Validasi: TLV EMV, `00=01`, `58=ID`, penanda `ID.CO.QRIS` di tag 26–51, CRC16-CCITT tag `63`. Kartu tagihan dibuat di browser: tag `01` → `12`, tag `54` = nominal peserta, CRC dihitung ulang. OCR struk (Tesseract.js) dan gambar kartu dikerjakan di browser; foto struk tidak dikirim ke server.
+
+### 7.9b Talangan (split bill & trip)
+
+- **Kode arus kas** (`KODE_ARUS_KAS`, `server/services/utang-kode.ts`) = pokok utang (§15) + `TALANGAN` + `PATUNGAN`. Transaksinya mengubah saldo akun, tetapi **tidak** masuk total masuk/keluar, ringkasan per kategori, anggaran (terpakai & peringatan), atau ringkasan label. Saldo & tutup buku tetap dari semua transaksi.
+- Ringkasan per akun: pokok utang → `utangMasuk`/`utangKeluar`; `TALANGAN` → `talanganKeluar`, `PATUNGAN` → `talanganMasuk`. `saldoAkhir = saldoAwal + masuk − keluar − ditabung + utangMasuk − utangKeluar + talanganMasuk − talanganKeluar − biayaAdmin + transferMasuk − transferKeluar`.
+- `TALANGAN` tidak bisa dipakai di `POST/PUT /transaksi` (400 `errors.kategoriId`: "Kategori ini hanya untuk split bill & trip."). Anggaran untuk kategori arus kas → 400 `items.{i}.kategoriId`: "{nama} bukan pengeluaran, tidak bisa dianggarkan."
+- **Trip**: `S` = bagian saya di semua nota (`bagianSaya` di respons trip), `K` = Σ transaksi keluar saya (nota yang saya bayar, urut nota, lalu pelunasan yang saya kirim). Tiap transaksi keluar dipecah jadi bagian kategori trip + talangan (`TripNota.transaksi_talangan_id`, `TripBayar.transaksi_talangan_id`, deskripsi `"Talangan {deskripsi}"`): Σ bagian kategori trip = `min(S, K)`, proporsional terhadap nominal (dibulatkan ke bawah, sisa ke transaksi terakhir, tidak minus/melebihi nominal). Setiap mutasi trip (trip, nota, pelunasan) menyusun ulang semua pecahan dalam satu transaksi database; nominal 0 → transaksinya dihapus/tidak dibuat. Pelunasan yang saya terima tetap `PATUNGAN`. Respons nota & pelunasan: `transaksiTalanganId`.
+- Transaksi talangan split/trip terkunci di `/transaksi` (409, pesan sama dengan transaksi split/trip).
+- Data lama: `npm run migrasi:talangan` (dry-run) / `-- --tulis` (`scripts/pecah-talangan.ts`), idempoten.
 
 ### 7.9a Tagihan QRIS
 
@@ -725,10 +740,11 @@ Respons kategori memuat `kelompokId` + `kelompokNama` (pemasukan: `null`).
 | GET | `/api/split` | | `[{ id, nama, tanggal, total, jumlahPeserta, belumLunas: { jumlah, nominal } }]` |
 | GET | `/api/split/nama` | | Nama peserta yang pernah dipakai |
 | GET | `/api/split/{id}` | | Detail + `items[]` + `peserta[]` |
-| POST | `/api/split` | `{ nama, tanggal?, akunId, kategoriId, akunTerimaId, pajak?, servis?, diskon?, peserta: [{ id?, nama, saya }], items: [{ nama, qty, harga, peserta: indeks[] }] }` | 201 + `peringatan[]` (§7.9) |
+| POST | `/api/split` | `{ nama, tanggal?, akunId, kategoriId, akunTerimaId, pajak?, servis?, diskon?, peserta: [{ id?, nama, saya }], items: [{ nama, qty, harga, peserta: indeks[], porsi? }] }` | 201 + `peringatan[]` (§7.9) |
 | PUT | `/api/split/{id}` | sama dengan POST | §7.9 Edit |
 | DELETE | `/api/split/{id}` | | 204 |
-| PUT | `/api/split/{id}/peserta/{pid}/lunas` | `{ lunas, tanggal? }` | Detail terbaru |
+| PUT | `/api/split/{id}/peserta/{pid}/lunas` | `{ lunas, tanggal?, akunId? }` | Detail terbaru |
+|  | respons split | | `bagianSaya`, `transaksiTalanganId` (§7.9b) |
 | GET | `/api/pengaturan/qris` | | `{ payload, merchant, kota }` atau `null` |
 | PUT | `/api/pengaturan/qris` | `{ payload | null }` | 400 `payload` kalau bukan QRIS |
 | GET | `/api/tagihan-qris` | | `[{ id, tanggal, nominal, keterangan, akunId, akunNama, kategoriId, kategoriNama, lunas, transaksiId }]`, terbaru dulu |
@@ -901,7 +917,7 @@ Semua status **diturunkan**, tidak disimpan. Per cicilan: `terbayarPokok/terbaya
 | `BUNGA_UTANG` | Bunga Utang | keluar | biaya biasa |
 | `BUNGA_PIUTANG` | Bunga Piutang | masuk | pendapatan biasa |
 
-- Kategori **pokok** mengubah saldo akun tetapi **tidak** masuk total masuk/keluar, ringkasan per kategori, anggaran, atau ringkasan label. Di ringkasan per akun tampil sebagai `utangMasuk` / `utangKeluar`; `saldoAkhir = saldoAwal + masuk − keluar − ditabung + utangMasuk − utangKeluar − biayaAdmin + transferMasuk − transferKeluar`. Sisa saat tutup periode otomatis ikut.
+- Kategori **pokok** mengubah saldo akun tetapi **tidak** masuk total masuk/keluar, ringkasan per kategori, anggaran, atau ringkasan label. Di ringkasan per akun tampil sebagai `utangMasuk` / `utangKeluar`; `saldoAkhir` lihat §7.9b (rumus lengkap termasuk talangan). Pokok utang bersama `TALANGAN`/`PATUNGAN` = kode arus kas, tidak bisa dianggarkan. Sisa saat tutup periode otomatis ikut.
 - Kategori **bunga** dihitung seperti transaksi biasa (masuk anggaran & statistik).
 - Keenam kode: `POST/PUT /transaksi` menolak (400, `errors.kategoriId`: "Kategori ini hanya untuk menu Utang."); transaksinya terkunci (`PUT/DELETE /transaksi/{id}` → 409), kecuali `PUT /transaksi/label`.
 - `TARIK_TABUNGAN` tetap dihitung pemasukan seperti sebelumnya (tidak diubah).

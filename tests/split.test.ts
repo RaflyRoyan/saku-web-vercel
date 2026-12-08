@@ -53,9 +53,11 @@ describe("split bill", () => {
       ["Andi", 33_000, false],
     ]);
     expect(split.items[1].peserta).toEqual([split.peserta[1].id]);
+    // Total keluar dari akun pembayar dipecah: bagian saya (kategori pilihan) + talangan bagian Andi
     const list = await trx();
-    expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ id: split.transaksiId, tipe: "keluar", akunId: akun.BCA, nominal: 66_000, deskripsi: "Makan Bakmi" });
+    expect(list).toHaveLength(2);
+    expect(list.find((t) => t.id === split.transaksiId)).toMatchObject({ tipe: "keluar", akunId: akun.BCA, nominal: 33_000, deskripsi: "Makan Bakmi" });
+    expect(list.find((t) => t.id === split.transaksiTalanganId)).toMatchObject({ tipe: "keluar", akunId: akun.BCA, nominal: 33_000, kodeSistem: "TALANGAN" });
     expect(Array.isArray(res.body.peringatan)).toBe(true);
   });
 
@@ -110,7 +112,8 @@ describe("split bill", () => {
     expect(ubah.body).toMatchObject({ total: 86_000, akunTerimaId: akun.Jago });
     const list = await trx();
     expect(list.find((t) => t.tipe === "masuk")).toMatchObject({ akunId: akun.Jago, nominal: 53_750 });
-    expect(list.find((t) => t.tipe === "keluar")).toMatchObject({ nominal: 86_000 });
+    expect(list.find((t) => t.id === split.transaksiId)).toMatchObject({ nominal: 32_250 });
+    expect(list.find((t) => t.id === split.transaksiTalanganId)).toMatchObject({ nominal: 53_750 });
 
     const hapus = await budi.put(`/split/${split.id}`, body({ peserta: [peserta[0], { nama: "Budi", saya: false }] }));
     expect(hapus.status).toBe(422);
@@ -152,6 +155,180 @@ describe("split bill", () => {
     expect(bad.body.errors["peserta.2.nama"]).toEqual(["Budi belum punya item."]);
     const kat = await budi.post("/split", body({ kategoriId: "KT-tidakada", akunTerimaId: "AK-tidakada" }));
     expect(Object.keys(kat.body.errors).sort()).toEqual(["akunTerimaId", "kategoriId"]);
+  });
+});
+
+describe("split bill: porsi per orang", () => {
+  const peserta3 = [
+    { nama: "Saya", saya: true },
+    { nama: "Najib", saya: false },
+    { nama: "Bimo", saya: false },
+  ];
+  const esTeh = (porsi?: number[] | null) => ({ nama: "Es Teh", qty: 5, harga: 25_000, peserta: [0, 1, 2], ...(porsi !== undefined ? { porsi } : {}) });
+
+  it("POST tanpa porsi → porsi null, bagi rata seperti sebelumnya", async () => {
+    const { split } = await siapSplit();
+    expect(split.items.map((it: { porsi: unknown }) => it.porsi)).toEqual([null, null]);
+    expect(split.peserta.map((p: Peserta) => p.nominal)).toEqual([33_000, 33_000]);
+  });
+
+  it("POST dengan porsi → nominal sebanding, porsi kembali sejajar dengan ID peserta", async () => {
+    const { budi, body } = await siapSplit();
+    const res = await budi.post("/split", body({ pajak: 0, peserta: peserta3, items: [esTeh([1, 2, 2])] }));
+    expect(res.status).toBe(201);
+    expect(res.body.peserta.map((p: Peserta) => p.nominal)).toEqual([5_000, 10_000, 10_000]);
+    expect(res.body.items[0]).toMatchObject({ qty: 5, harga: 25_000, peserta: res.body.peserta.map((p: Peserta) => p.id), porsi: [1, 2, 2] });
+    expect((await budi.get(`/split/${res.body.id}`)).body.items[0].porsi).toEqual([1, 2, 2]);
+  });
+
+  it("porsi tidak valid → 400 items.{i}.porsi", async () => {
+    const { budi, body } = await siapSplit();
+    const kirim = async (porsi: number[]) => (await budi.post("/split", body({ pajak: 0, peserta: peserta3, items: [esTeh(porsi)] }))).body;
+    expect((await kirim([1, 2, 1])).errors).toEqual({ "items.0.porsi": ["Jumlah porsi (4) harus sama dengan jumlah item (5)."] });
+    expect((await kirim([1, 4])).errors).toEqual({ "items.0.porsi": ["Porsi tidak valid."] });
+    const nol = await kirim([0, 3, 2]);
+    expect(nol.status).toBe(400);
+    expect(Object.keys(nol.errors)).toEqual(["items.0.porsi"]);
+  });
+
+  it("PUT mempertahankan, mengganti, dan menghapus porsi", async () => {
+    const { budi, body } = await siapSplit();
+    const awal = (await budi.post("/split", body({ pajak: 0, peserta: peserta3, items: [esTeh([1, 2, 2])] }))).body;
+    const peserta = awal.peserta.map((p: Peserta) => ({ id: p.id, nama: p.nama, saya: p.saya }));
+    const put = async (porsi?: number[] | null) => (await budi.put(`/split/${awal.id}`, body({ pajak: 0, peserta, items: [esTeh(porsi)] }))).body;
+
+    const tetap = await put([1, 2, 2]);
+    expect(tetap.items[0].porsi).toEqual([1, 2, 2]);
+    expect(tetap.peserta.map((p: Peserta) => p.nominal)).toEqual([5_000, 10_000, 10_000]);
+    const ganti = await put([3, 1, 1]);
+    expect(ganti.items[0].porsi).toEqual([3, 1, 1]);
+    expect(ganti.peserta.map((p: Peserta) => p.nominal)).toEqual([15_000, 5_000, 5_000]);
+    const hapus = await put(null);
+    expect(hapus.items[0].porsi).toBeNull();
+    expect(hapus.peserta.map((p: Peserta) => p.nominal)).toEqual([8_334, 8_333, 8_333]);
+  });
+});
+
+describe("split bill: akun bayar per orang", () => {
+  type PesertaAkun = Peserta & { akunId: string | null; akunNama: string | null };
+  async function siapAkun() {
+    const t = await siapSplit();
+    const cash = (await t.admin.post("/akun", { nama: "Cash", jenis: "cash" })).body.id as string;
+    const url = `/split/${t.split.id}/peserta/${t.andi().id}/lunas`;
+    const andiDari = (body: { peserta: PesertaAkun[] }) => body.peserta.find((p) => p.nama === "Andi")!;
+    const masuk = async () => (await t.trx()).filter((x) => x.tipe === "masuk");
+    return { ...t, cash, url, andiDari, masuk };
+  }
+
+  it("respons: akunId/akunNama null untuk saya & belum lunas", async () => {
+    const { split } = await siapSplit();
+    expect(split.peserta.map((p: PesertaAkun) => [p.akunId, p.akunNama])).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it("lunas tanpa akunId → masuk ke akun penerima split", async () => {
+    const { budi, url, andiDari, masuk, akun } = await siapAkun();
+    const res = await budi.put(url, { lunas: true });
+    expect(andiDari(res.body)).toMatchObject({ lunas: true, akunId: akun.GoPay, akunNama: "GoPay" });
+    expect((await masuk())[0].akunId).toBe(akun.GoPay);
+  });
+
+  it("lunas dengan akunId Cash → transaksi masuk di Cash", async () => {
+    const { budi, url, andiDari, masuk, cash } = await siapAkun();
+    const res = await budi.put(url, { lunas: true, akunId: cash });
+    expect(res.status).toBe(200);
+    expect(andiDari(res.body)).toMatchObject({ lunas: true, akunId: cash, akunNama: "Cash" });
+    expect(res.body.akunTerimaNama).toBe("GoPay");
+    const list = await masuk();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ akunId: cash, nominal: 33_000 });
+  });
+
+  it("lunas lagi dengan akun lain → transaksi yang sama pindah akun; akun sama / tanpa akun → no-op", async () => {
+    const { budi, url, andiDari, masuk, cash, akun } = await siapAkun();
+    const r1 = await budi.put(url, { lunas: true, akunId: cash, tanggal: "2026-10-29" });
+    const trId = andiDari(r1.body).transaksiId;
+
+    const r2 = await budi.put(url, { lunas: true, akunId: akun.BCA });
+    expect(r2.status).toBe(200);
+    expect(andiDari(r2.body)).toMatchObject({ transaksiId: trId, akunId: akun.BCA, akunNama: "BCA" });
+    let list = await masuk();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: trId, akunId: akun.BCA });
+    expect((await budi.get(`/transaksi/${trId}`)).body.tanggal).toBe("2026-10-29");
+
+    // Sama dengan akun sekarang / tanpa akun → tidak berubah
+    expect(andiDari((await budi.put(url, { lunas: true, akunId: akun.BCA })).body).akunId).toBe(akun.BCA);
+    expect(andiDari((await budi.put(url, { lunas: true })).body).akunId).toBe(akun.BCA);
+    list = await masuk();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: trId, akunId: akun.BCA });
+
+    // Kembali ke akun penerima split
+    expect(andiDari((await budi.put(url, { lunas: true, akunId: akun.GoPay })).body)).toMatchObject({ transaksiId: trId, akunId: akun.GoPay });
+  });
+
+  it("akunId tidak aktif / tidak dipilih / tidak ada → 400 errors.akunId", async () => {
+    const { budi, admin, url, masuk, cash, akun } = await siapAkun();
+    await admin.put(`/akun/${cash}/aktif`, { aktif: false });
+    const nonaktif = await budi.put(url, { lunas: true, akunId: cash });
+    expect(nonaktif.status).toBe(400);
+    expect(nonaktif.body.errors.akunId).toEqual(["Akun Cash nonaktif dan tidak bisa dipakai."]);
+
+    await budi.put("/akun/pilihan", { ids: [akun.GoPay, akun.BCA] });
+    const belum = await budi.put(url, { lunas: true, akunId: akun.Mandiri });
+    expect(belum.status).toBe(400);
+    expect(Object.keys(belum.body.errors)).toEqual(["akunId"]);
+    expect((await budi.put(url, { lunas: true, akunId: "AK-tidakada" })).body.errors.akunId).toEqual(["Akun tidak ditemukan."]);
+    expect(await masuk()).toHaveLength(0);
+  });
+
+  it("batal lunas → akun_id kosong, transaksi terhapus", async () => {
+    const { budi, store, url, andiDari, masuk, cash, andi } = await siapAkun();
+    await budi.put(url, { lunas: true, akunId: cash });
+    const res = await budi.put(url, { lunas: false });
+    expect(andiDari(res.body)).toMatchObject({ lunas: false, transaksiId: null, akunId: null, akunNama: null });
+    expect(await masuk()).toHaveLength(0);
+    const baris = (await store.read(["SplitPeserta"])).SplitPeserta.find((r) => r.data.id === andi().id)!;
+    expect(baris.data.akun_id).toBe("");
+  });
+
+  it("PUT split ganti akunTerimaId: peserta ber-akun sendiri tetap, peserta tanpa akun pindah", async () => {
+    const { budi, body, cash, akun } = await siapAkun();
+    const peserta3 = [
+      { nama: "Saya", saya: true },
+      { nama: "Andi", saya: false },
+      { nama: "Citra", saya: false },
+    ];
+    const items = [{ nama: "Pizza", qty: 1, harga: 90_000, peserta: [0, 1, 2] }];
+    const awal = (await budi.post("/split", body({ pajak: 0, peserta: peserta3, items }))).body;
+    const [, andi, citra] = awal.peserta as Peserta[];
+    await budi.put(`/split/${awal.id}/peserta/${andi.id}/lunas`, { lunas: true, akunId: cash });
+    await budi.put(`/split/${awal.id}/peserta/${citra.id}/lunas`, { lunas: true });
+
+    const peserta = awal.peserta.map((p: Peserta) => ({ id: p.id, nama: p.nama, saya: p.saya }));
+    const ubah = await budi.put(`/split/${awal.id}`, body({ pajak: 0, peserta, items, akunTerimaId: akun.Jago }));
+    expect(ubah.status).toBe(200);
+    expect(ubah.body.peserta.map((p: PesertaAkun) => [p.nama, p.akunNama])).toEqual([
+      ["Saya", null],
+      ["Andi", "Cash"],
+      ["Citra", "Jago"],
+    ]);
+    const tr = (await budi.get("/transaksi")).body.data as Tr[];
+    expect(tr.find((x) => x.deskripsi.endsWith("Andi"))?.akunId).toBe(cash);
+    expect(tr.find((x) => x.deskripsi.endsWith("Citra"))?.akunId).toBe(akun.Jago);
+  });
+
+  it("PUT split: peserta lunas yang berubah jadi saya → akun_id dikosongkan", async () => {
+    const { budi, store, split, body, url, cash } = await siapAkun();
+    await budi.put(url, { lunas: true, akunId: cash });
+    const peserta = split.peserta.map((p: Peserta) => ({ id: p.id, nama: p.nama, saya: !p.saya }));
+    const res = await budi.put(`/split/${split.id}`, body({ peserta }));
+    expect(res.status).toBe(200);
+    const baris = (await store.read(["SplitPeserta"])).SplitPeserta.filter((r) => r.data.split_id === split.id);
+    expect(baris.map((r) => r.data.akun_id)).toEqual(["", ""]);
   });
 });
 
@@ -197,7 +374,7 @@ describe("split bill: gagal di tengah → tidak ada yang tertulis (transaksi dat
 
     expect((await t.budi.post("/split", body)).status).toBe(201);
     expect((await t.budi.get("/split")).body).toHaveLength(1);
-    expect(((await t.budi.get("/transaksi")).body.data as Tr[]).filter((x) => x.tipe === "keluar")).toHaveLength(1);
+    expect(((await t.budi.get("/transaksi")).body.data as Tr[]).filter((x) => x.tipe === "keluar")).toHaveLength(2);
   });
 
   it("lunas gagal → peserta tetap belum lunas tanpa transaksi masuk; retry membuat tepat 1", async () => {

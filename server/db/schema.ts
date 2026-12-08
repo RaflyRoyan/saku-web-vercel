@@ -170,6 +170,8 @@ export const SCHEMA = {
     ["total", "angka"],
     ["transaksi_id", "teks"],
     ...AUDIT,
+    // Ditambahkan setelah audit. Transaksi keluar kategori TALANGAN = bagian peserta lain (total − bagian saya). Kosong = tidak ada.
+    ["transaksi_talangan_id", "teks"],
   ],
   SplitItem: [
     ["id", "teks"],
@@ -183,6 +185,9 @@ export const SCHEMA = {
     ["peserta", "teks"],
     ["urutan", "angka"],
     ...AUDIT,
+    // Ditambahkan setelah audit (urutan kolom sheet lama tetap). Unit milik tiap peserta, dipisah koma,
+    // sejajar dengan `peserta`. Kosong = bagi rata (data lama).
+    ["porsi", "teks"],
   ],
   SplitPeserta: [
     ["id", "teks"],
@@ -196,6 +201,8 @@ export const SCHEMA = {
     ["transaksi_id", "teks"],
     ["urutan", "angka"],
     ...AUDIT,
+    // Ditambahkan setelah audit. Akun uang masuk pilihan peserta saat lunas. Kosong = ikut akun_terima_id split.
+    ["akun_id", "teks"],
   ],
   // Pengaturan per pengguna (kunci–nilai), mis. kunci "qris" = payload QRIS statis
   Pengaturan: [
@@ -256,6 +263,8 @@ export const SCHEMA = {
     ["transaksi_id", "teks"],
     ["urutan", "angka"],
     ...AUDIT,
+    // Ditambahkan setelah audit. Transaksi keluar kategori TALANGAN, pasangan transaksi_id (pecahan bagian saya vs talangan). Kosong = tidak ada.
+    ["transaksi_talangan_id", "teks"],
   ],
   TripItem: [
     ["id", "teks"],
@@ -280,6 +289,8 @@ export const SCHEMA = {
     ["tanggal", "tanggal"],
     ["transaksi_id", "teks"],
     ...AUDIT,
+    // Ditambahkan setelah audit. Pelunasan yang saya kirim: transaksi keluar kategori TALANGAN, pasangan transaksi_id. Kosong = tidak ada.
+    ["transaksi_talangan_id", "teks"],
   ],
   // Utang & piutang. Sisa & status diturunkan dari cicilan dan pembayaran, tidak disimpan.
   Utang: [

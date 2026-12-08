@@ -73,6 +73,19 @@ describe("T16 · parser toleran", () => {
     expect(rows[1].data).toMatchObject({ aktif: false, created_by: "SYSTEM", created_at: null });
   });
 
+  it("baris split lama tanpa kolom porsi / akun_id → string kosong", () => {
+    const [item] = parseRows("SplitItem", {
+      header: headerOf("SplitItem"),
+      rows: [{ row: 2, values: ["SI-aaaaaaaa", "US-1", "SB-1", "Es Teh", 5, 25_000, "SP-1,SP-2", 1, "US-1", "2026-10-29T10:00:00+07:00", "", ""] }],
+    });
+    expect(item.data).toMatchObject({ peserta: "SP-1,SP-2", urutan: 1, created_by: "US-1", porsi: "" });
+    const [peserta] = parseRows("SplitPeserta", {
+      header: headerOf("SplitPeserta"),
+      rows: [{ row: 2, values: ["SP-1", "US-1", "SB-1", "Andi", false, 10_000, true, "TR-1", 2, "US-1", "2026-10-29T10:00:00+07:00", "", ""] }],
+    });
+    expect(peserta.data).toMatchObject({ transaksi_id: "TR-1", urutan: 2, created_by: "US-1", akun_id: "" });
+  });
+
   it("toRow menulis sesuai urutan kolom", () => {
     const [parsed] = parseRows("Akun", {
       header: headerOf("Akun"),

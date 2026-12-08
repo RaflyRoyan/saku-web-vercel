@@ -178,10 +178,30 @@ export function saranTransfer(saldo: readonly SaldoPeserta[]): Transfer[] {
 
 /** Transaksi yang dibuat trip hanya bisa diubah lewat halaman Trip. */
 export function assertBukanTrip(t: T, trip: Row<"Trip">[], nota: Row<"TripNota">[], bayar: Row<"TripBayar">[]) {
-  const tripId = nota.find((n) => n.data.transaksi_id === t.id)?.data.trip_id ?? bayar.find((b) => b.data.transaksi_id === t.id)?.data.trip_id;
+  const milik = (r: { data: { transaksi_id: string; transaksi_talangan_id: string } }) => r.data.transaksi_id === t.id || r.data.transaksi_talangan_id === t.id;
+  const tripId = nota.find(milik)?.data.trip_id ?? bayar.find(milik)?.data.trip_id;
   if (!tripId) return;
   const nama = trip.find((r) => r.data.id === tripId)?.data.nama ?? "";
   throw new AppError(409, `Transaksi ini bagian dari trip ${nama}. Ubah lewat halaman Trip.`);
+}
+
+/**
+ * Bagian kategori trip tiap transaksi keluar saya (nota yang saya bayar lalu pelunasan yang saya kirim, urutan tetap).
+ * Σ = min(bagian saya, Σ nominal), proporsional terhadap nominal (dibulatkan ke bawah), sisa pembulatan ke transaksi
+ * terakhir; tidak pernah minus atau melebihi nominal transaksinya. Sisanya tiap transaksi = talangan.
+ */
+export function bagiKategoriTrip(nominal: readonly number[], bagianSaya: number): number[] {
+  const total = nominal.reduce((a, n) => a + n, 0);
+  const target = Math.max(0, Math.min(bagianSaya, total));
+  if (total <= 0) return nominal.map(() => 0);
+  const hasil = nominal.map((n) => Math.floor((n * target) / total));
+  let sisa = target - hasil.reduce((a, n) => a + n, 0);
+  for (let i = hasil.length - 1; i >= 0 && sisa > 0; i--) {
+    const tambah = Math.min(sisa, nominal[i] - hasil[i]);
+    hasil[i] += tambah;
+    sisa -= tambah;
+  }
+  return hasil;
 }
 
 /** Tabel trip yang dibutuhkan untuk menghitung saldo & saran transfer. */

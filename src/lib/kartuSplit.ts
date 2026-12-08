@@ -1,4 +1,4 @@
-import type { Split } from "../hooks/useSplit";
+import type { Split, SplitItem, SplitPeserta } from "../hooks/useSplit";
 import { formatRupiah, formatTanggalPanjang } from "./format";
 import { qrisDinamis } from "./qris";
 
@@ -17,11 +17,24 @@ export function rincianPeserta(split: Split, pesertaId: string) {
   const items = split.items
     .filter((it) => it.peserta.includes(pesertaId))
     .map((it) => {
+      if (it.porsi) {
+        // Sebanding unit milik peserta (sama dengan hitungan server)
+        const w = it.porsi[it.peserta.indexOf(pesertaId)] ?? 0;
+        const totalW = it.porsi.reduce((a, x) => a + x, 0);
+        return { nama: `${it.nama} (${w} dari ${totalW})`, porsi: totalW > 0 ? Math.round((it.harga * w) / totalW) : 0 };
+      }
       const n = it.peserta.length;
       return { nama: `${it.qty > 1 ? `${it.qty}× ` : ""}${it.nama}${n > 1 ? ` (${PECAHAN[n] ?? `1/${n}`})` : ""}`, porsi: Math.round(it.harga / n) };
     });
   const selisih = p.nominal - items.reduce((a, it) => a + it.porsi, 0);
   return { peserta: p, items, selisih };
+}
+
+/** "Es Teh ×5 — Saya 1, Najib 2, Bimo 2" untuk item berporsi; null kalau dibagi rata. */
+export function teksPorsi(it: Pick<SplitItem, "nama" | "qty" | "peserta" | "porsi">, peserta: Pick<SplitPeserta, "id" | "nama">[]): string | null {
+  if (!it.porsi) return null;
+  const nama = (id: string) => peserta.find((p) => p.id === id)?.nama ?? "?";
+  return `${it.nama} ×${it.qty} — ${it.peserta.map((id, k) => `${nama(id)} ${it.porsi?.[k] ?? 0}`).join(", ")}`;
 }
 
 function potong(ctx: CanvasRenderingContext2D, teks: string, maks: number): string {

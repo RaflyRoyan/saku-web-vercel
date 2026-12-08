@@ -40,6 +40,10 @@ export interface RingkasanAkun {
   keluar: number;
   /** Setor langsung ke tabungan (bukan pengeluaran, tetap mengurangi saldo). */
   ditabung: number;
+  /** Talangan split/trip yang kembali (Patungan): bukan pemasukan, menambah saldo. */
+  talanganMasuk: number;
+  /** Bagian orang lain di split/trip yang dibayar dulu: bukan pengeluaran, mengurangi saldo. */
+  talanganKeluar: number;
   biayaAdmin: number;
   transferMasuk: number;
   transferKeluar: number;

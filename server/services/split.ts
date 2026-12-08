@@ -39,6 +39,11 @@ export const splitBody = z.object({
         harga: rupiah("Harga", 1),
         /** Indeks ke array `peserta`. */
         peserta: z.array(z.number().int(), { error: "Peserta item wajib diisi." }),
+        /** Unit milik `peserta[k]` (indeks sejajar). Tidak dikirim / null = bagi rata. */
+        porsi: z
+          .array(z.number({ error: "Porsi tidak valid." }), { error: "Porsi tidak valid." })
+          .refine((a) => a.every((w) => Number.isInteger(w) && w >= 1 && w <= 9999), { error: "Porsi harus bilangan bulat 1–9999." })
+          .nullish(),
       }),
       { error: "Item wajib diisi." },
     )
@@ -48,28 +53,32 @@ export const splitBody = z.object({
 export type SplitBody = z.infer<typeof splitBody>;
 
 type InputHitung = {
-  items: readonly { harga: number; peserta: readonly number[] }[];
+  items: readonly { harga: number; peserta: readonly number[]; porsi?: readonly number[] | null }[];
   pajak: number;
   servis: number;
   diskon: number;
 };
 
 /**
- * Bagian tiap peserta (spec split bill §4): porsi item dibagi rata antar pemiliknya, lalu pajak/servis/diskon
+ * Bagian tiap peserta (spec split bill §4): harga item dibagi antar pemiliknya (rata, atau sebanding `porsi` kalau ada), lalu pajak/servis/diskon
  * proporsional ke subtotal masing-masing. Dibulatkan ke rupiah; sisa pembulatan ke peserta "saya" agar Σ = total.
  * Duplikat di src/lib/splitHitung.ts (pratinjau di browser) — ubah keduanya bersamaan.
  */
 export function hitungBagian(body: InputHitung, jumlahPeserta: number, indeksSaya: number): { subtotal: number; total: number; nominal: number[] } {
-  const porsi = Array.from({ length: jumlahPeserta }, () => 0);
+  const bagian = Array.from({ length: jumlahPeserta }, () => 0);
   let subtotal = 0;
   for (const it of body.items) {
     subtotal += it.harga;
-    const pemilik = it.peserta.filter((p) => p >= 0 && p < jumlahPeserta);
-    for (const p of pemilik) porsi[p] += it.harga / pemilik.length;
+    // porsi[k] = unit milik peserta[k]; tanpa porsi = bagi rata antar pemilik
+    const pemilik = it.peserta
+      .map((p, k) => ({ p, w: it.porsi ? (it.porsi[k] ?? 0) : 1 }))
+      .filter(({ p }) => p >= 0 && p < jumlahPeserta);
+    const totalW = pemilik.reduce((a, x) => a + x.w, 0);
+    if (totalW > 0) for (const { p, w } of pemilik) bagian[p] += (it.harga * w) / totalW;
   }
   const total = subtotal + body.pajak + body.servis - body.diskon;
   const faktor = subtotal > 0 ? total / subtotal : 0;
-  const nominal = porsi.map((x) => Math.round(x * faktor));
+  const nominal = bagian.map((x) => Math.round(x * faktor));
   const sisa = total - nominal.reduce((a, b) => a + b, 0);
   if (jumlahPeserta > 0) nominal[indeksSaya] += sisa;
   return { subtotal, total, nominal };
@@ -85,6 +94,11 @@ export function cekSplit(body: SplitBody): void {
   body.items.forEach((it, i) => {
     if (!it.peserta.length) err(`items.${i}.peserta`, "Pilih minimal 1 orang.");
     else if (it.peserta.some((p) => p < 0 || p >= n) || new Set(it.peserta).size !== it.peserta.length) err(`items.${i}.peserta`, "Peserta tidak valid.");
+    else if (it.porsi && it.porsi.length !== it.peserta.length) err(`items.${i}.porsi`, "Porsi tidak valid.");
+    else if (it.porsi) {
+      const jumlah = it.porsi.reduce((a, w) => a + w, 0);
+      if (jumlah !== it.qty) err(`items.${i}.porsi`, `Jumlah porsi (${jumlah}) harus sama dengan jumlah item (${it.qty}).`);
+    }
   });
 
   if (n < 2) err("peserta", "Minimal 2 orang.");
@@ -103,9 +117,25 @@ export function cekSplit(body: SplitBody): void {
   if (Object.keys(errors).length) throw validationError(errors);
 }
 
-/** Transaksi yang dibuat split bill hanya bisa diubah lewat split bill. */
+type KolomKeluar = Pick<T, "periode_id" | "tanggal" | "tipe" | "akun_id" | "akun_tujuan_id" | "kategori_id" | "nominal" | "biaya_admin" | "deskripsi">;
+
+/**
+ * Pecah transaksi keluar split/trip: bagian saya tetap di kategori pilihan (dihitung anggaran & ringkasan),
+ * sisanya kategori TALANGAN (arus kas). Akun, tanggal & periode sama. Nominal 0 → null (transaksi tidak dibuat).
+ */
+export function pecahTalangan(kolom: KolomKeluar, bagianSaya: number, talanganId: string, deskripsi: string): { utama: KolomKeluar | null; talangan: KolomKeluar | null } {
+  const talangan = (kolom.nominal ?? 0) - bagianSaya;
+  return {
+    utama: bagianSaya > 0 ? { ...kolom, nominal: bagianSaya } : null,
+    talangan: talangan > 0 ? { ...kolom, kategori_id: talanganId, nominal: talangan, deskripsi: `Talangan ${deskripsi}` } : null,
+  };
+}
+
+/** Transaksi yang dibuat split bill (keluar, talangan, masuk peserta) hanya bisa diubah lewat split bill. */
 export function assertBukanSplit(t: T, bill: Row<"SplitBill">[], peserta: Row<"SplitPeserta">[]) {
-  const splitId = bill.find((b) => b.data.transaksi_id === t.id)?.data.id ?? peserta.find((p) => p.data.transaksi_id === t.id)?.data.split_id;
+  const splitId =
+    bill.find((b) => b.data.transaksi_id === t.id || b.data.transaksi_talangan_id === t.id)?.data.id ??
+    peserta.find((p) => p.data.transaksi_id === t.id)?.data.split_id;
   if (!splitId) return;
   const nama = bill.find((b) => b.data.id === splitId)?.data.nama ?? "";
   throw new AppError(409, `Transaksi ini bagian dari split bill ${nama}. Ubah lewat halaman Split Bill.`);

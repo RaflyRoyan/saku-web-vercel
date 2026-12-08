@@ -145,6 +145,7 @@ export function resolveTransaksi(
     else if (k.tipe !== body.tipe) err("kategoriId", `Kategori ${k.nama} bukan kategori ${body.tipe === "masuk" ? "pemasukan" : "pengeluaran"}.`);
     else if (k.kode_sistem === "TARIK_TABUNGAN") err("kategoriId", "Kategori ini hanya untuk tarik tabungan.");
     else if (k.kode_sistem === "SETOR_TABUNGAN") err("kategoriId", "Kategori ini hanya untuk setor tabungan.");
+    else if (k.kode_sistem === "TALANGAN") err("kategoriId", "Kategori ini hanya untuk split bill & trip.");
     else if (KODE_UTANG.has(k.kode_sistem) && k.kode_sistem !== kodeUtang) err("kategoriId", "Kategori ini hanya untuk menu Utang.");
     else if (!k.aktif && kategoriId !== current?.kategori_id) err("kategoriId", `Kategori ${k.nama} nonaktif dan tidak bisa dipakai.`);
     if (body.biayaAdmin) err("biayaAdmin", "Biaya admin hanya untuk transfer.");

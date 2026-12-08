@@ -111,8 +111,10 @@ const KATEGORI_SISTEM = [
   { kode: "TARIK_TABUNGAN", nama: "Tarik Tabungan", tipe: "masuk" },
   // Setor langsung ke tabungan di tengah periode; bukan pengeluaran (tidak masuk ringkasan/anggaran)
   { kode: "SETOR_TABUNGAN", nama: "Setor Tabungan", tipe: "keluar" },
-  // Pelunasan split bill dari peserta lain
+  // Pelunasan split bill dari peserta lain. Arus kas (talangan yang kembali), bukan pemasukan
   { kode: "PATUNGAN", nama: "Patungan", tipe: "masuk" },
+  // Bagian orang lain di split bill / trip yang dibayar dulu. Arus kas: mengurangi saldo, tidak masuk anggaran/ringkasan/statistik
+  { kode: "TALANGAN", nama: "Talangan", tipe: "keluar" },
   // Utang & piutang. Empat pertama = arus kas pokok (tidak masuk ringkasan/anggaran); dua bunga = biaya/pendapatan biasa.
   { kode: "UTANG_TERIMA", nama: "Terima Pinjaman", tipe: "masuk" },
   { kode: "UTANG_BAYAR", nama: "Bayar Utang", tipe: "keluar" },
@@ -136,10 +138,11 @@ export async function ensureKategoriSistem(
   const updates: Operasi[] = [];
   const used = [...rows];
 
+  // Kode utang & TALANGAN mengunci & mengecualikan transaksi: kategori lama milik pengguna dengan nama sama tidak boleh diambil alih
+  const tanpaAmbilAlih = new Set([...KODE_UTANG, "TALANGAN"]);
   for (const sys of KATEGORI_SISTEM) {
     if (rows.some((r) => r.data.kode_sistem === sys.kode)) continue;
-    // Kode utang mengunci & mengecualikan transaksi: kategori lama milik pengguna dengan nama sama tidak boleh diambil alih
-    const sameName = KODE_UTANG.has(sys.kode)
+    const sameName = tanpaAmbilAlih.has(sys.kode)
       ? undefined
       : rows.find(
       (r) => r.data.aktif && r.data.kode_sistem === "" && r.data.tipe === sys.tipe && r.data.nama.toLowerCase() === sys.nama.toLowerCase(),
@@ -150,11 +153,31 @@ export async function ensureKategoriSistem(
     }
     const id = newId("Kategori", used);
     used.push({ data: { id } as Baris<"Kategori"> });
-    const bentrok = KODE_UTANG.has(sys.kode) && used.some((r) => r.data.tipe === sys.tipe && r.data.nama?.toLowerCase() === sys.nama.toLowerCase());
+    const bentrok = tanpaAmbilAlih.has(sys.kode) && used.some((r) => r.data.tipe === sys.tipe && r.data.nama?.toLowerCase() === sys.nama.toLowerCase());
     append.push(newRow("Kategori", { id, nama: bentrok ? `${sys.nama} (Sistem)` : sys.nama, tipe: sys.tipe, kode_sistem: sys.kode, aktif: true, kelompok_id: "" }, by, clock));
   }
 
   await store.batch([...updates, ...(append.length ? [{ jenis: "insert", tabel: "Kategori", baris: append } as Operasi] : [])]);
+}
+
+/**
+ * ID kategori sistem `kode`. Data lama yang belum punya: kategori sistem dibuat dulu (commit sendiri, master bersama),
+ * lalu master dibaca ulang. Mengembalikan juga master kategori terbaru.
+ */
+export async function idKategoriSistem(
+  store: Store,
+  kategori: Row<"Kategori">[],
+  by: string,
+  clock: Clock,
+  kode: string,
+): Promise<{ id: string; kategori: Row<"Kategori">[] }> {
+  const ada = kategori.find((k) => k.data.kode_sistem === kode);
+  if (ada) return { id: ada.data.id, kategori };
+  await ensureKategoriSistem(store, kategori, by, clock);
+  const baru = rowsOf(await store.read(["Kategori"]), "Kategori");
+  const k = baru.find((r) => r.data.kode_sistem === kode);
+  if (!k) throw new AppError(500, `Kategori sistem ${kode} tidak tersedia.`);
+  return { id: k.data.id, kategori: baru };
 }
 
 /** Jumlah admin aktif kalau `override` diterapkan pada satu pengguna. */

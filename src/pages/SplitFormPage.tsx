@@ -35,7 +35,9 @@ function Wizard({ edit }: { edit?: Split }) {
   const simpan = useMutation({
     mutationFn: () => {
       const { totalStruk: _, lunasIds: __, ...input } = formTampil;
-      return simpanSplit(input, edit?.id);
+      // porsi hanya dikirim di mode "atur jumlah per orang"; selain itu bagi rata
+      const items = input.items.map(({ porsi, ...it }) => (porsi ? { ...it, porsi } : it));
+      return simpanSplit({ ...input, items }, edit?.id);
     },
     onSuccess: (res) => {
       invalidateKeuangan(qc);

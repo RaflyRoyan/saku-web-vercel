@@ -497,14 +497,14 @@ export const KATALOG: Endpoint[] = [
   // ── Split Bill
   { id: "split-list", grup: "Split Bill", method: "GET", path: "/split", judul: "Daftar split bill", ket: "Urut tanggal terbaru.", akses: "login", respons: "`[{ id, nama, tanggal, total, jumlahPeserta, belumLunas: { jumlah, nominal } }]`" },
   { id: "split-nama", grup: "Split Bill", method: "GET", path: "/split/nama", judul: "Nama peserta", ket: "Nama yang pernah dipakai (autocomplete), paling sering dulu.", akses: "login", respons: "`string[]`" },
-  { id: "split-get", grup: "Split Bill", method: "GET", path: "/split/{id}", judul: "Detail split bill", ket: "", akses: "login", respons: "`{ id, nama, tanggal, akunId, kategoriId, akunTerimaId, subtotal, pajak, servis, diskon, total, transaksiId, items[], peserta[], belumLunas }`" },
+  { id: "split-get", grup: "Split Bill", method: "GET", path: "/split/{id}", judul: "Detail split bill", ket: "", akses: "login", respons: "`{ id, nama, tanggal, akunId, kategoriId, akunTerimaId, subtotal, pajak, servis, diskon, total, transaksiId, transaksiTalanganId, bagianSaya, items: [{ id, nama, qty, harga, peserta: id[], porsi: number[] | null }], peserta: [{ id, nama, saya, nominal, lunas, transaksiId, akunId, akunNama }], belumLunas }`. `porsi` null = bagi rata. `akunId/akunNama` = akun uang masuk (pilihan peserta atau akun penerima), hanya untuk peserta lunas selain saya. `transaksiId` = keluar bagian saya (kategori pilihan), `transaksiTalanganId` = keluar sisanya kategori Talangan (tidak masuk anggaran/ringkasan); null kalau 0." },
   {
     id: "split-post",
     grup: "Split Bill",
     method: "POST",
     path: "/split",
     judul: "Buat split bill",
-    ket: "Bagian tiap orang dihitung server: porsi item dibagi rata antar pemilik, pajak/servis/diskon proporsional, sisa pembulatan ke peserta \"saya\". Membuat 1 transaksi keluar sebesar total.",
+    ket: "Bagian tiap orang dihitung server: harga item dibagi rata antar pemilik, atau sebanding `porsi` kalau dikirim; pajak/servis/diskon proporsional, sisa pembulatan ke peserta \"saya\". Membuat 1 transaksi keluar sebesar total. Porsi tidak valid → 400 `items.{i}.porsi` (\"Porsi tidak valid.\" / \"Jumlah porsi (4) harus sama dengan jumlah item (5).\").",
     akses: "login",
     field: [
       { nama: "nama", ket: "Nama tagihan", wajib: true },
@@ -514,7 +514,8 @@ export const KATALOG: Endpoint[] = [
       { nama: "akunTerimaId", ket: "Akun penerima pembayaran teman", wajib: true },
       { nama: "pajak / servis / diskon", ket: "Rupiah, default 0" },
       { nama: "peserta", ket: "[{ id?, nama, saya }], tepat 1 saya, min 2 orang", wajib: true },
-      { nama: "items", ket: "[{ nama, qty, harga, peserta: indeks peserta[] }]", wajib: true },
+      { nama: "items", ket: "[{ nama, qty, harga (total baris), peserta: indeks peserta[], porsi? }]", wajib: true },
+      { nama: "items[].porsi", ket: "Opsional. Unit milik peserta[k] (sejajar), int 1–9999, Σ = qty. Tidak dikirim / null = bagi rata" },
     ],
     contoh: {
       nama: "Makan Bakmi",
@@ -523,11 +524,11 @@ export const KATALOG: Endpoint[] = [
       akunTerimaId: "AK-...",
       pajak: 6000,
       peserta: [{ nama: "Saya", saya: true }, { nama: "Andi", saya: false }],
-      items: [{ nama: "Bakmi", qty: 1, harga: 30000, peserta: [0] }, { nama: "Nasi", qty: 1, harga: 30000, peserta: [1] }],
+      items: [{ nama: "Bakmi", qty: 1, harga: 30000, peserta: [0] }, { nama: "Es Teh", qty: 5, harga: 25000, peserta: [0, 1], porsi: [2, 3] }],
     },
     respons: "201 detail split + `peringatan[]`.",
   },
-  { id: "split-put", grup: "Split Bill", method: "PUT", path: "/split/{id}", judul: "Ubah split bill", ket: "Body sama dengan buat. Peserta lama dicocokkan lewat `id`; peserta lunas tidak boleh dihapus (422). Transaksi keluar & pemasukan peserta lunas ikut diperbarui.", akses: "login", contoh: { nama: "Makan Bakmi", akunId: "AK-...", kategoriId: "KT-...", akunTerimaId: "AK-...", peserta: [{ id: "SP-...", nama: "Saya", saya: true }, { id: "SP-...", nama: "Andi", saya: false }], items: [{ nama: "Bakmi", qty: 1, harga: 30000, peserta: [0, 1] }] }, respons: "Detail split + `peringatan[]`." },
+  { id: "split-put", grup: "Split Bill", method: "PUT", path: "/split/{id}", judul: "Ubah split bill", ket: "Body sama dengan buat (termasuk `porsi`; tidak dikirim = porsi dihapus, bagi rata). Peserta lama dicocokkan lewat `id`; peserta lunas tidak boleh dihapus (422). Transaksi keluar & pemasukan peserta lunas ikut diperbarui; pemasukan peserta yang memilih akun sendiri tetap di akunnya, sisanya pindah ke `akunTerimaId` baru.", akses: "login", contoh: { nama: "Makan Bakmi", akunId: "AK-...", kategoriId: "KT-...", akunTerimaId: "AK-...", peserta: [{ id: "SP-...", nama: "Saya", saya: true }, { id: "SP-...", nama: "Andi", saya: false }], items: [{ nama: "Bakmi", qty: 1, harga: 30000, peserta: [0, 1] }] }, respons: "Detail split + `peringatan[]`." },
   { id: "split-delete", grup: "Split Bill", method: "DELETE", path: "/split/{id}", judul: "Hapus split bill", ket: "Transaksi keluar dan semua pemasukan dari peserta ikut terhapus.", akses: "login", respons: "204" },
   {
     id: "split-lunas",
@@ -535,13 +536,14 @@ export const KATALOG: Endpoint[] = [
     method: "PUT",
     path: "/split/{id}/peserta/{pid}/lunas",
     judul: "Tandai lunas / belum",
-    ket: "lunas=true → transaksi masuk kategori Patungan ke akun penerima. false → transaksi itu dihapus. Idempoten. Peserta \"saya\" → 422.",
+    ket: "lunas=true → transaksi masuk kategori Patungan ke `akunId` (default akun penerima split). Sudah lunas + `akunId` beda → transaksi masuk yang sama pindah akun (tanggal tetap kecuali dikirim); `akunId` sama / tidak dikirim → no-op. false → transaksi itu dihapus. Akun nonaktif / tidak dipilih → 400 `errors.akunId`. Peserta \"saya\" → 422.",
     akses: "login",
     field: [
       { nama: "lunas", ket: "true / false", wajib: true },
       { nama: "tanggal", ket: "Tanggal pemasukan, default hari ini" },
+      { nama: "akunId", ket: "Akun uang masuk peserta ini, default akun penerima split" },
     ],
-    contoh: { lunas: true },
+    contoh: { lunas: true, akunId: "AK-..." },
     respons: "Detail split terbaru.",
   },
 
@@ -555,7 +557,7 @@ export const KATALOG: Endpoint[] = [
     judul: "Detail trip",
     ket: "Saldo per peserta (`sisa` + = harus menerima, − = harus transfer) dan saran transfer paling sedikit, dihitung dari semua nota dikurangi pelunasan.",
     akses: "login",
-    respons: "`{ id, nama, tanggal, akunId, kategoriId, total, peserta[{ id, nama, saya, dibayar, bagian, dikirim, diterima, sisa }], nota[{ …, pembayarId, items[], bagian }], bayar[], saran[{ dariId, keId, nominal }], belumLunas }`",
+    respons: "`{ id, nama, tanggal, akunId, kategoriId, total, bagianSaya, peserta[{ id, nama, saya, dibayar, bagian, dikirim, diterima, sisa }], nota[{ …, pembayarId, transaksiId, transaksiTalanganId, items[], bagian }], bayar[{ …, transaksiId, transaksiTalanganId }], saran[{ dariId, keId, nominal }], belumLunas }`. Transaksi keluar saya (nota dibayar saya + pelunasan dikirim) dipecah: bagian kategori trip (Σ = min(bagianSaya, Σ keluar)) + Talangan.",
   },
   {
     id: "trip-post",

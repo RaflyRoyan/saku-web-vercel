@@ -24,6 +24,8 @@ export function RincianAkun({ a }: { a: RingkasanAkun }) {
     ["Biaya admin", bertanda(-a.biayaAdmin), a.biayaAdmin ? "text-keluar" : undefined],
   ];
   if (a.ditabung) baris.push(["Ditabung", bertanda(-a.ditabung), "text-tabungan"]);
+  // Talangan split/trip: keluar untuk orang lain, masuk saat dibayar kembali (bukan pengeluaran/pemasukan)
+  if (a.talanganKeluar || a.talanganMasuk) baris.push(["Talangan", bertanda(a.talanganMasuk - a.talanganKeluar)]);
   return (
     <div className="flex flex-col gap-1.5 text-sm">
       <dl className="flex flex-col gap-1">

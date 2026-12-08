@@ -18,7 +18,7 @@ Kriteria sukses:
 |---|---|
 | Sumber QRIS | QRIS statis GoPay milik user, dijadikan dinamis (nominal disisipkan) |
 | OCR | Tesseract.js di browser (gratis, foto tidak keluar HP) |
-| Pencatatan | 1 transaksi keluar sebesar total; tiap peserta lunas = 1 transaksi masuk |
+| Pencatatan | 1 transaksi keluar sebesar total; tiap peserta lunas = 1 transaksi masuk. **Diubah 2026-12-08 (Talangan):** keluar dipecah jadi bagian saya (kategori pilihan) + talangan (kategori sistem TALANGAN, arus kas); masuk PATUNGAN juga arus kas, bukan pemasukan |
 | Cara bagi | Per item (1 item bisa beberapa orang) + tombol bagi rata; pajak/servis/diskon proporsional |
 | Kirim WA | Gambar kartu via `navigator.share` (share sheet), tanpa link publik |
 
@@ -48,7 +48,8 @@ Semua sheet baru memakai kolom AUDIT di akhir dan difilter `user_id` (isolasi da
 | servis | angka | rupiah |
 | diskon | angka | rupiah, positif |
 | total | angka | subtotal item + pajak + servis − diskon |
-| transaksi_id | teks | transaksi keluar |
+| transaksi_id | teks | transaksi keluar bagian saya (sejak Talangan; dulu sebesar total) |
+| transaksi_talangan_id | teks | (2026-12-08, setelah audit) transaksi keluar kategori TALANGAN = total − bagian saya; kosong kalau 0 |
 
 **SplitItem** (prefix `SI`)
 | kolom | tipe | ket |
@@ -59,6 +60,7 @@ Semua sheet baru memakai kolom AUDIT di akhir dan difilter `user_id` (isolasi da
 | harga | angka | harga total baris (bukan per unit) |
 | peserta | teks | id peserta dipisah koma; kosong tidak boleh |
 | urutan | angka | |
+| porsi | teks | (2026-12-08, setelah audit) unit milik tiap peserta, dipisah koma, sejajar `peserta`; kosong = bagi rata |
 
 **SplitPeserta** (prefix `SP`)
 | kolom | tipe | ket |
@@ -70,6 +72,7 @@ Semua sheet baru memakai kolom AUDIT di akhir dan difilter `user_id` (isolasi da
 | lunas | boolean | "saya" selalu true |
 | transaksi_id | teks | transaksi masuk saat lunas |
 | urutan | angka | |
+| akun_id | teks | (2026-12-08, setelah audit) akun uang masuk pilihan peserta saat lunas; kosong = ikut `akun_terima_id` |
 
 **Pengaturan** (prefix `PG`)
 | kolom | tipe | ket |
@@ -82,13 +85,14 @@ Kategori sistem baru di `KATEGORI_SISTEM` (`server/services/pengguna.ts`): `{ ko
 
 ## 4. Perhitungan bagian (`server/services/split.ts`)
 
-1. Subtotal per peserta = Σ item: `harga / jumlahPesertaItem` untuk tiap peserta item itu (pecahan disimpan presisi penuh dulu).
+1. Subtotal per peserta = Σ item: `harga / jumlahPesertaItem` untuk tiap peserta item itu (pecahan disimpan presisi penuh dulu). Item dengan `porsi` (body `items[].porsi`, sejajar `peserta`, Σ = qty): `harga × w_p / Σw`. Contoh: 5 Es Teh 25.000, Saya 1 / Najib 2 / Bimo 2 → 5.000 / 10.000 / 10.000.
 2. Faktor `f = (pajak + servis − diskon) / Σ subtotal item`. Bagian = subtotal × (1 + f).
 3. Bulatkan tiap bagian ke rupiah (`Math.round`). Selisih `total − Σ bagian` ditambahkan ke peserta "saya", sehingga Σ bagian = total tepat.
 4. Bagi rata (frontend): semua item di-assign ke semua peserta → hasil sama dengan total / n.
 
 Validasi (422, `errors` per field):
 - min 1 item, tiap item `harga > 0`, `qty ≥ 1`, min 1 peserta di tiap item (`items.{i}.peserta`).
+- `porsi` (opsional): int 1–9999; panjang = jumlah peserta item ("Porsi tidak valid.") dan Σ = qty ("Jumlah porsi (4) harus sama dengan jumlah item (5).") → `items.{i}.porsi`; dicek hanya kalau `items.{i}.peserta` valid.
 - min 2 peserta, tepat 1 `saya`, nama tidak kosong & tidak dobel (`peserta.{i}.nama`).
 - `pajak, servis, diskon ≥ 0`, total > 0.
 - akun pembayar/penerima harus akun milik user; kategori harus tipe keluar & aktif.
@@ -111,9 +115,9 @@ Semua butuh login; mutasi butuh `X-Requested-With: saku`.
 | GET | `/api/split` | daftar split user (ringkas: nama, tanggal, total, jumlah belum lunas & nominalnya) |
 | GET | `/api/split/:id` | detail: split + item + peserta |
 | POST | `/api/split` | buat split → hitung bagian, buat transaksi keluar, simpan semuanya; respons detail + `peringatan` (saldo/anggaran, sama seperti transaksi) |
-| PUT | `/api/split/:id` | ganti isi (replace-all item & peserta). Peserta lunas tidak boleh dihapus (422 `peserta.{i}`); dicocokkan lewat `id`. Nominal transaksi keluar & masuk yang terkait ikut diperbarui |
+| PUT | `/api/split/:id` | ganti isi (replace-all item & peserta). Peserta lunas tidak boleh dihapus (422 `peserta.{i}`); dicocokkan lewat `id`. Nominal transaksi keluar & masuk yang terkait ikut diperbarui; transaksi masuk ke `akun_id` peserta kalau ada, selain itu `akunTerimaId` baru (error → `peserta.{i}.akun`) |
 | DELETE | `/api/split/:id` | hapus split + item + peserta + transaksi keluar + transaksi masuk |
-| PUT | `/api/split/:id/peserta/:pid/lunas` | body `{ lunas: boolean, tanggal? }`. true → buat transaksi masuk (tanggal default hari ini WIB, akun = `akun_terima_id`, kategori PATUNGAN, deskripsi "Patungan <nama split> — <nama peserta>"). false → hapus transaksi masuk. Peserta `saya` → 422 |
+| PUT | `/api/split/:id/peserta/:pid/lunas` | body `{ lunas: boolean, tanggal?, akunId? }`. true → buat transaksi masuk (tanggal default hari ini WIB, akun = `akunId` atau `akun_terima_id`, kategori PATUNGAN, deskripsi "Patungan <nama split> — <nama peserta>"); `akunId` tidak valid → 400 `errors.akunId`. Sudah lunas + `akunId` beda → transaksi masuk yang sama pindah akun; sama / tidak dikirim → no-op. false → hapus transaksi masuk, `akun_id` dikosongkan. Peserta `saya` → 422. Respons peserta: `akunId`, `akunNama` (akun efektif, hanya lunas & bukan saya) |
 | GET | `/api/split/nama` | daftar nama peserta yang pernah dipakai (autocomplete) |
 | GET | `/api/pengaturan/qris` | `{ payload, merchant, kota } \| null` |
 | PUT | `/api/pengaturan/qris` | body `{ payload }`, divalidasi §5; `null` untuk hapus |

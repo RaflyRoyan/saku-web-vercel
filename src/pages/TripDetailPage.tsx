@@ -11,6 +11,7 @@ import { invalidateKeuangan } from "../hooks/useTransaksi";
 import { batalBayar, catatBayar, hapusTrip, tripKeys, useTrip, type Transfer, type Trip } from "../hooks/useTrip";
 import { ApiError } from "../lib/api";
 import { formatRupiah, formatTanggal } from "../lib/format";
+import { talanganTrip } from "../lib/talangan";
 
 const tombolLink = `inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 ${fokus}`;
 
@@ -113,6 +114,10 @@ function Isi({ trip: t, onHapus }: { trip: Trip; onHapus: () => void }) {
           <h1 className="truncate text-xl font-bold">{t.nama}</h1>
           <p className="text-xs text-stone-500">
             {formatTanggal(t.tanggal)} · total {formatRupiah(t.total)}
+          </p>
+          <p className="text-xs text-stone-500">
+            Bagianmu {formatRupiah(t.bagianSaya)}
+            {talanganTrip(t) > 0 && ` · Talangan ${formatRupiah(talanganTrip(t))}`}
           </p>
         </div>
         <Link to={`/trip/${t.id}/ubah`} aria-label="Ubah trip" className={`flex size-11 items-center justify-center rounded-xl text-stone-500 hover:bg-brand-50 ${fokus}`}>

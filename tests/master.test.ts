@@ -117,7 +117,7 @@ describe("kategori (master bersama)", () => {
     const semua = (await budi.get("/kategori")).body as { nama: string; kodeSistem: string | null }[];
     expect(semua.map((k) => k.nama).sort()).toEqual([
       "Bayar Utang", "Beri Pinjaman", "Biaya Admin Bank", "Bunga Piutang", "Bunga Utang", "Gaji", "Makan",
-      "Patungan", "Setor Tabungan", "Terima Pembayaran Piutang", "Tarik Tabungan", "Terima Pinjaman",
+      "Patungan", "Setor Tabungan", "Talangan", "Terima Pembayaran Piutang", "Tarik Tabungan", "Terima Pinjaman",
     ].sort());
     const keluarInput = (await budi.get("/kategori?tipe=keluar&untukInput=true")).body as { nama: string }[];
     expect(keluarInput.map((k) => k.nama)).toEqual(["Makan"]);
@@ -145,6 +145,6 @@ describe("kategori (master bersama)", () => {
     expect((await admin.put(`/kategori/${k.id}`, { nama: "Makan & Minum" })).body.nama).toBe("Makan & Minum");
     expect((await admin.put(`/kategori/${k.id}/aktif`, { aktif: false })).status).toBe(204);
     const list = (await admin.get("/kategori?tipe=keluar")).body as { nama: string }[];
-    expect(list.map((x) => x.nama)).toEqual(["Biaya Admin Bank", "Setor Tabungan", "Bayar Utang", "Beri Pinjaman", "Bunga Utang"]);
+    expect(list.map((x) => x.nama)).toEqual(["Biaya Admin Bank", "Setor Tabungan", "Talangan", "Bayar Utang", "Beri Pinjaman", "Bunga Utang"]);
   });
 });

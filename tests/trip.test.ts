@@ -88,9 +88,12 @@ describe("trip", () => {
     expect(d.nota[0]).toMatchObject({ akunNama: "BCA", total: 150_000, bagian: { [K]: 20_000, [N]: 32_500 } });
     expect(d.nota[1]).toMatchObject({ akunId: null, transaksiId: null });
 
+    // Nota saya 150.000 dipecah: bagian saya di trip (Villa 20.000 + Bensin 20.000) + talangan sisanya
+    expect(d.bagianSaya).toBe(40_000);
     const list = await trx();
-    expect(list).toHaveLength(1);
-    expect(list[0]).toMatchObject({ id: d.nota[0].transaksiId, tipe: "keluar", akunId: akun.BCA, nominal: 150_000, deskripsi: "Trip Liburan X — Villa & makan" });
+    expect(list).toHaveLength(2);
+    expect(list.find((x) => x.id === d.nota[0].transaksiId)).toMatchObject({ tipe: "keluar", akunId: akun.BCA, nominal: 40_000, deskripsi: "Trip Liburan X — Villa & makan" });
+    expect(list.find((x) => x.id === d.nota[0].transaksiTalanganId)).toMatchObject({ tipe: "keluar", akunId: akun.BCA, nominal: 110_000, kodeSistem: "TALANGAN" });
 
     const daftar = (await budi.get("/trip")).body;
     expect(daftar).toEqual([{ id: d.id, nama: "Liburan X", tanggal: "2026-10-28", total: 260_000, jumlahPeserta: 5, jumlahNota: 3, belumLunas: { jumlah: 4, nominal: 112_500 } }]);
@@ -115,7 +118,8 @@ describe("trip", () => {
     const tr = await trx();
     const patungan = tr.find((x) => x.tipe === "masuk")!;
     expect(patungan).toMatchObject({ akunId: akun.GoPay, nominal: 30_000, kodeSistem: "PATUNGAN", deskripsi: "Trip Liburan X — dari Andi" });
-    expect(tr.filter((x) => x.tipe === "keluar")).toHaveLength(1); // hanya nota parkir
+    // Hanya nota parkir: bagian saya di trip 30.000 (makan Ria) + talangan 30.000
+    expect(tr.filter((x) => x.tipe === "keluar").map((x) => x.nominal).sort()).toEqual([30_000, 30_000]);
 
     // Ketukan ganda / melebihi sisa ditolak
     const lagi = await budi.post(`${url}/bayar`, { dariId: A, keId: K, nominal: 30_000 });
@@ -153,7 +157,7 @@ describe("trip", () => {
 
     const balik = await budi.put(`${url}/nota/${n.id}`, { ...notaSaya, diskon: 10_000 });
     expect(balik.body.nota[0].total).toBe(140_000);
-    expect((await trx())[0]).toMatchObject({ nominal: 140_000 });
+    expect((await trx()).reduce((a, x) => a + x.nominal, 0)).toBe(140_000);
 
     expect((await budi.del(`${url}/nota/${n.id}`)).status).toBe(200);
     expect(await trx()).toHaveLength(0);
@@ -189,7 +193,7 @@ describe("trip", () => {
     const { budi, admin, url, A, K, notaSaya, trx } = await siapTrip();
     await budi.post(`${url}/nota`, notaSaya);
     await budi.post(`${url}/bayar`, { dariId: A, keId: K, nominal: 30_000 });
-    expect(await trx()).toHaveLength(2);
+    expect(await trx()).toHaveLength(3); // nota (bagian trip + talangan) + pelunasan masuk
     expect((await admin.get(url)).status).toBe(404);
     expect((await budi.del(url)).status).toBe(204);
     expect(await trx()).toHaveLength(0);

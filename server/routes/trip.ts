@@ -8,11 +8,12 @@ import { jsonBody } from "../common/validation.js";
 import { findOwned, newId, newRow, notFound, rowsOf, updatedRow, type Row } from "../repositories/rows.js";
 import { pesanBelumDipilih, pilihanAkun } from "../services/akun-pengguna.js";
 import { peringatanAnggaran } from "../services/anggaran.js";
-import { ensureKategoriSistem } from "../services/pengguna.js";
+import { ensureKategoriSistem, idKategoriSistem } from "../services/pengguna.js";
 import { rencanaSetorTerdampak, simpanSetor } from "../services/tabungan.js";
 import { peringatanSaldo, resolveTransaksi } from "../services/transaksi.js";
 import {
   bagianNota,
+  bagiKategoriTrip,
   bayarBody,
   cekNota,
   cekPeserta,
@@ -26,7 +27,8 @@ import {
 import type { ID_PREFIX, NamaTabel } from "../db/schema.js";
 import type { DataTabel, Operasi } from "../db/store.js";
 
-const TABEL = [
+/** Diekspor juga untuk scripts/pecah-talangan.ts. */
+export const TABEL = [
   "Akun",
   "AkunPengguna",
   "Kategori",
@@ -43,7 +45,7 @@ const TABEL = [
   "TripBayar",
 ] as const;
 
-function parseAll(data: DataTabel<(typeof TABEL)[number]>) {
+export function parseAll(data: DataTabel<(typeof TABEL)[number]>) {
   return {
     akun: rowsOf(data, "Akun"),
     akunPengguna: rowsOf(data, "AkunPengguna"),
@@ -62,7 +64,7 @@ function parseAll(data: DataTabel<(typeof TABEL)[number]>) {
   };
 }
 
-type Isi = ReturnType<typeof parseAll>;
+export type Isi = ReturnType<typeof parseAll>;
 type Trip = Row<"Trip">["data"];
 type Nota = Row<"TripNota">["data"];
 type Bayar = Row<"TripBayar">["data"];
@@ -101,6 +103,8 @@ function toDto(s: Isi, t: Trip) {
     kategoriId: t.kategori_id,
     kategoriNama: namaKategori(t.kategori_id),
     total: nota.reduce((a, n) => a + (n.total ?? 0), 0),
+    // Bagian saya di semua nota = pengeluaran kategori trip; transaksi keluar saya selebihnya = talangan
+    bagianSaya: saldo.find((v) => peserta.some((p) => p.saya && p.id === v.id))?.bagian ?? 0,
     peserta: peserta.map((p) => {
       const x = saldo.find((v) => v.id === p.id)!;
       return { id: p.id, nama: p.nama, saya: p.saya, dibayar: x.dibayar, bagian: x.bagian, dikirim: x.dikirim, diterima: x.diterima, sisa: x.sisa };
@@ -123,11 +127,12 @@ function toDto(s: Isi, t: Trip) {
         diskon: n.diskon ?? 0,
         total: n.total ?? 0,
         transaksiId: n.transaksi_id || null,
+        transaksiTalanganId: n.transaksi_talangan_id || null,
         items: items.map((it) => ({ id: it.id, nama: it.nama, qty: it.qty ?? 1, harga: it.harga ?? 0, peserta: idsPeserta(it.peserta) })),
         bagian: Object.fromEntries([...bagian].filter(([, v]) => v !== 0)),
       };
     }),
-    bayar: bayarOf(s, t.id).map((b) => ({ id: b.id, dariId: b.dari_id, keId: b.ke_id, nominal: b.nominal ?? 0, tanggal: b.tanggal ?? "", transaksiId: b.transaksi_id || null })),
+    bayar: bayarOf(s, t.id).map((b) => ({ id: b.id, dariId: b.dari_id, keId: b.ke_id, nominal: b.nominal ?? 0, tanggal: b.tanggal ?? "", transaksiId: b.transaksi_id || null, transaksiTalanganId: b.transaksi_talangan_id || null })),
     saran,
     belumLunas: { jumlah: saran.length, nominal: saran.reduce((a, x) => a + x.nominal, 0) },
   };
@@ -227,7 +232,7 @@ async function kategoriPatungan(c: { var: AppEnv["Variables"] }, s: Isi, uid: st
 }
 
 /** Pembantu batch: operasi tulis + salinan data sesudah perubahan (untuk hitung setor & respons). */
-function perubahan(s: Isi, uid: string, clock: Clock) {
+export function perubahan(s: Isi, uid: string, clock: Clock) {
   const ops: Operasi[] = [];
   const periode: string[] = [];
   const isi = { ...s };
@@ -235,6 +240,8 @@ function perubahan(s: Isi, uid: string, clock: Clock) {
   return {
     isi,
     periode,
+    /** Operasi tulis yang terkumpul (dipakai skrip migrasi yang menyimpan sendiri). */
+    ops,
     insert(tabel: NamaTabel, baris: Record<string, unknown>[], kunci: keyof Isi) {
       if (!baris.length) return;
       ops.push({ jenis: "insert", tabel, baris: baris.map((b) => newRow(tabel, b as never, uid, clock)) } as Operasi);
@@ -272,10 +279,81 @@ function tulisTransaksiNota(p: ReturnType<typeof perubahan>, uid: string, lama: 
   return id;
 }
 
-function peringatanUntuk(isi: Isi, trId: string): string[] {
-  const t = isi.transaksi.find((r) => r.data.id === trId)?.data;
-  if (!t) return [];
-  return [...peringatanSaldo(t, isi.saldoAwal, isi.transaksi, isi.akun), ...peringatanAnggaran(t, isi.anggaran, isi.kategori, isi.kelompok, isi.transaksi)];
+/** Peringatan saldo dari transaksi keluar nota/pelunasan (bagian trip atau talangan); anggaran hanya dari bagian trip. */
+function peringatanUntuk(isi: Isi, row: { transaksi_id: string; transaksi_talangan_id: string } | undefined): string[] {
+  const utama = isi.transaksi.find((r) => r.data.id === row?.transaksi_id)?.data;
+  const salah = utama ?? isi.transaksi.find((r) => r.data.id === row?.transaksi_talangan_id)?.data;
+  return [
+    ...(salah ? peringatanSaldo(salah, isi.saldoAwal, isi.transaksi, isi.akun) : []),
+    ...(utama ? peringatanAnggaran(utama, isi.anggaran, isi.kategori, isi.kelompok, isi.transaksi) : []),
+  ];
+}
+
+/** Hapus transaksi bagian trip & talangan milik nota/pelunasan yang dihapus. */
+function hapusTransaksiDari(p: ReturnType<typeof perubahan>, uid: string, row: { transaksi_id: string; transaksi_talangan_id: string }) {
+  for (const id of [row.transaksi_id, row.transaksi_talangan_id]) tulisTransaksiNota(p, uid, p.isi.transaksi.find((r) => r.data.id === id)?.data, null);
+}
+
+/** ID kategori TALANGAN (dibuat dulu kalau data lama belum punya) + isi dengan master kategori terbaru. */
+async function siapTalangan(c: { var: AppEnv["Variables"] }, s: Isi, uid: string): Promise<{ talanganId: string; s: Isi }> {
+  const { id, kategori } = await idKategoriSistem(c.var.store(), s.kategori, uid, c.var.clock, "TALANGAN");
+  return { talanganId: id, s: { ...s, kategori } };
+}
+
+/**
+ * Susun ulang semua transaksi keluar saya di trip: nota yang saya bayar (urut nota) lalu pelunasan yang saya kirim.
+ * Tiap transaksi dipecah jadi bagian kategori trip + talangan; Σ bagian kategori trip = min(bagian saya, Σ keluar)
+ * (`bagiKategoriTrip`). Nominal 0 → transaksinya dihapus / tidak dibuat. Dipanggil setiap mutasi trip, sebelum simpan.
+ */
+export function susunTransaksiTrip(p: ReturnType<typeof perubahan>, uid: string, clock: Clock, tripId: string, talanganId: string) {
+  const isi = p.isi;
+  const t = isi.trip.find((r) => r.data.id === tripId)!.data;
+  const sayaId = pesertaOf(isi, t.id).find((x) => x.saya)?.id ?? "";
+  const trDari = (id: string) => (id ? isi.transaksi.find((r) => r.data.id === id)?.data : undefined);
+  const err: FieldErrors = {};
+  const sumber: { tabel: "TripNota" | "TripBayar"; kunci: "nota" | "bayar"; row: Nota | Bayar; kolom: Kolom }[] = [];
+
+  for (const n of notaOf(isi, t.id)) {
+    const utama = trDari(n.transaksi_id);
+    const tal = trDari(n.transaksi_talangan_id);
+    if (n.pembayar_id !== sayaId || !n.akun_id) {
+      if (utama || tal || n.transaksi_id || n.transaksi_talangan_id) {
+        hapusTransaksiDari(p, uid, n);
+        p.update("TripNota", n, { transaksi_id: "", transaksi_talangan_id: "" }, "nota");
+      }
+      continue;
+    }
+    // Akun/kategori lama boleh tetap walau sudah nonaktif: transaksi yang ada jadi acuan
+    const current = utama ?? (tal ? { ...tal, kategori_id: n.kategori_id } : undefined);
+    const kolom = coba(err, () => kolomNota(isi, uid, clock, t.nama, { nama: n.nama, tanggal: n.tanggal ?? "", akunId: n.akun_id, kategoriId: n.kategori_id, total: n.total ?? 0 }, current));
+    if (kolom) sumber.push({ tabel: "TripNota", kunci: "nota", row: n, kolom });
+  }
+  if (Object.keys(err).length) throw new AppError(422, Object.values(err)[0][0]);
+  for (const b of bayarOf(isi, t.id)) {
+    if (b.dari_id !== sayaId) continue;
+    const utama = trDari(b.transaksi_id);
+    const tal = trDari(b.transaksi_talangan_id);
+    const current = utama ?? (tal ? { ...tal, kategori_id: t.kategori_id } : undefined);
+    const kolom = kolomBayar(isi, uid, clock, t, { dari_id: b.dari_id, ke_id: b.ke_id, nominal: b.nominal ?? 0, tanggal: b.tanggal ?? "" }, sayaId, "", current);
+    if (kolom) sumber.push({ tabel: "TripBayar", kunci: "bayar", row: b, kolom });
+  }
+
+  const bagianSaya = saldoTrip(isi, t).find((x) => x.id === sayaId)?.bagian ?? 0;
+  const kategoriTrip = bagiKategoriTrip(sumber.map((x) => x.kolom.nominal ?? 0), bagianSaya);
+  sumber.forEach(({ tabel, kunci, row, kolom }, i) => {
+    const talangan = (kolom.nominal ?? 0) - kategoriTrip[i];
+    const utamaId = tulisTransaksiNota(p, uid, trDari(row.transaksi_id), kategoriTrip[i] > 0 ? { ...kolom, nominal: kategoriTrip[i] } : null);
+    const talanganTrId = tulisTransaksiNota(
+      p,
+      uid,
+      trDari(row.transaksi_talangan_id),
+      talangan > 0 ? { ...kolom, kategori_id: talanganId, nominal: talangan, deskripsi: `Talangan ${kolom.deskripsi}` } : null,
+    );
+    if (utamaId !== row.transaksi_id || talanganTrId !== row.transaksi_talangan_id) {
+      const terbaru = (p.isi[kunci] as { data: Nota | Bayar }[]).find((r) => r.data.id === row.id)!.data;
+      p.update(tabel, terbaru, { transaksi_id: utamaId, transaksi_talangan_id: talanganTrId }, kunci);
+    }
+  });
 }
 
 export const trip = new Hono<AppEnv>();
@@ -366,6 +444,8 @@ trip.put("/:id", jsonBody(tripBody), async (c) => {
   const ada = bayar.some((b) => b.ke_id === sayaBaru);
   let patunganId = "";
   if (ada) ({ id: patunganId, s } = await kategoriPatungan(c, s, uid));
+  let talanganId: string;
+  ({ talanganId, s } = await siapTalangan(c, s, uid));
 
   const p = perubahan(s, uid, clock);
   const tripBaru = { ...t, nama: body.nama, tanggal: body.tanggal ?? t.tanggal, akun_id: body.akunId, kategori_id: body.kategoriId };
@@ -378,16 +458,11 @@ trip.put("/:id", jsonBody(tripBody), async (c) => {
   });
   for (const x of lama) if (!tetap.has(x.id)) p.hapus("TripPeserta", x.id, "peserta");
 
-  // Deskripsi transaksi memuat nama trip & peserta; pelunasan memakai akun & kategori trip
-  const err: FieldErrors = {};
-  for (const n of nota) {
-    const tr = s.transaksi.find((r) => r.data.id === n.transaksi_id)?.data;
-    if (!tr) continue;
-    const kolom = coba(err, () => kolomNota(p.isi, uid, clock, tripBaru.nama, { nama: n.nama, tanggal: tr.tanggal ?? "", akunId: tr.akun_id, kategoriId: tr.kategori_id, total: tr.nominal ?? 0 }, tr));
-    if (kolom) p.update("Transaksi", tr, kolom, "transaksi");
-  }
-  if (Object.keys(err).length) throw new AppError(422, Object.values(err)[0][0]);
+  // Deskripsi transaksi memuat nama trip & peserta; pelunasan memakai akun & kategori trip.
+  // Transaksi keluar saya (nota + pelunasan dikirim) disusun ulang; pelunasan diterima diperbarui di sini.
+  susunTransaksiTrip(p, uid, clock, t.id, talanganId);
   for (const b of bayar) {
+    if (b.ke_id !== sayaBaru) continue;
     const tr = s.transaksi.find((r) => r.data.id === b.transaksi_id)?.data;
     if (!tr) continue;
     const kolom = kolomBayar(p.isi, uid, clock, tripBaru, { dari_id: b.dari_id, ke_id: b.ke_id, nominal: b.nominal ?? 0, tanggal: tr.tanggal ?? "" }, sayaBaru, patunganId, tr);
@@ -408,7 +483,7 @@ trip.delete("/:id", async (c) => {
   const p = perubahan(s, uid, c.var.clock);
   const nota = notaOf(s, t.id);
   const bayar = bayarOf(s, t.id);
-  for (const id of [...nota.map((n) => n.transaksi_id), ...bayar.map((b) => b.transaksi_id)]) {
+  for (const id of [...nota, ...bayar].flatMap((r) => [r.transaksi_id, r.transaksi_talangan_id]).filter(Boolean)) {
     const tr = s.transaksi.find((r) => r.data.id === id)?.data;
     if (!tr) continue;
     p.periode.push(tr.periode_id);
@@ -472,16 +547,18 @@ trip.post("/:id/nota", jsonBody(notaBody), async (c) => {
   const clock = c.var.clock;
   const s = parseAll(data);
   const t = findOwned(s.trip, c.req.param("id"), uid).data;
-  const { kolom, kolomNotaBaru } = siapkanNota(s, uid, clock, t, body);
+  const { kolomNotaBaru } = siapkanNota(s, uid, clock, t, body);
+  const { talanganId, s: isi } = await siapTalangan(c, s, uid);
 
-  const p = perubahan(s, uid, clock);
-  const trId = tulisTransaksiNota(p, uid, undefined, kolom);
+  // Transaksi keluar nota (bagian trip + talangan) disusun ulang bersama transaksi keluar trip lainnya
+  const p = perubahan(isi, uid, clock);
   const notaId = newId("TripNota", s.nota);
   const urutan = Math.max(0, ...notaOf(s, t.id).map((n) => n.urutan ?? 0)) + 1;
-  p.insert("TripNota", [{ id: notaId, user_id: uid, trip_id: t.id, ...kolomNotaBaru, transaksi_id: trId, urutan }], "nota");
+  p.insert("TripNota", [{ id: notaId, user_id: uid, trip_id: t.id, ...kolomNotaBaru, transaksi_id: "", transaksi_talangan_id: "", urutan }], "nota");
   tulisItem(p, uid, notaId, body);
+  susunTransaksiTrip(p, uid, clock, t.id, talanganId);
   await p.simpan(c);
-  return c.json({ ...toDto(p.isi, t), peringatan: peringatanUntuk(p.isi, trId) }, 201);
+  return c.json({ ...toDto(p.isi, t), peringatan: peringatanUntuk(p.isi, p.isi.nota.find((r) => r.data.id === notaId)?.data) }, 201);
 });
 
 /** Ganti isi nota. Item diganti semua; transaksi keluar dibuat/diubah/dihapus mengikuti pembayar. */
@@ -495,15 +572,17 @@ trip.put("/:id/nota/:nid", jsonBody(notaBody), async (c) => {
   const n = findOwned(s.nota, c.req.param("nid"), uid).data;
   if (n.trip_id !== t.id) throw notFound();
   const tr = s.transaksi.find((r) => r.data.id === n.transaksi_id)?.data;
-  const { kolom, kolomNotaBaru } = siapkanNota(s, uid, clock, t, body, { nota: n, tr });
 
-  const p = perubahan(s, uid, clock);
-  const trId = tulisTransaksiNota(p, uid, tr, kolom);
-  p.update("TripNota", n, { ...kolomNotaBaru, transaksi_id: trId }, "nota");
+  const { kolomNotaBaru } = siapkanNota(s, uid, clock, t, body, { nota: n, tr });
+  const { talanganId, s: isi } = await siapTalangan(c, s, uid);
+
+  const p = perubahan(isi, uid, clock);
+  p.update("TripNota", n, kolomNotaBaru, "nota");
   for (const it of itemsOf(s, n.id)) p.hapus("TripItem", it.id, "item");
   tulisItem(p, uid, n.id, body);
+  susunTransaksiTrip(p, uid, clock, t.id, talanganId);
   await p.simpan(c);
-  return c.json({ ...toDto(p.isi, t), peringatan: peringatanUntuk(p.isi, trId) });
+  return c.json({ ...toDto(p.isi, t), peringatan: peringatanUntuk(p.isi, p.isi.nota.find((r) => r.data.id === n.id)?.data) });
 });
 
 trip.delete("/:id/nota/:nid", async (c) => {
@@ -513,10 +592,13 @@ trip.delete("/:id/nota/:nid", async (c) => {
   const t = findOwned(s.trip, c.req.param("id"), uid).data;
   const n = findOwned(s.nota, c.req.param("nid"), uid).data;
   if (n.trip_id !== t.id) throw notFound();
-  const p = perubahan(s, uid, c.var.clock);
-  tulisTransaksiNota(p, uid, s.transaksi.find((r) => r.data.id === n.transaksi_id)?.data, null);
+  const { talanganId, s: isi } = await siapTalangan(c, s, uid);
+  const p = perubahan(isi, uid, c.var.clock);
+  hapusTransaksiDari(p, uid, n);
   for (const it of itemsOf(s, n.id)) p.hapus("TripItem", it.id, "item");
   p.hapus("TripNota", n.id, "nota");
+  // Bagian saya berubah → pecahan transaksi keluar lain ikut disusun ulang
+  susunTransaksiTrip(p, uid, c.var.clock, t.id, talanganId);
   await p.simpan(c);
   return c.json(toDto(p.isi, t));
 });
@@ -551,13 +633,18 @@ trip.post("/:id/bayar", jsonBody(bayarBody), async (c) => {
   let patunganId = "";
   if (body.keId === sayaId) ({ id: patunganId, s } = await kategoriPatungan(c, s, uid));
   const b = { dari_id: body.dariId, ke_id: body.keId, nominal: body.nominal, tanggal: body.tanggal ?? todayWib(clock) };
-  const kolom = kolomBayar(s, uid, clock, t, b, sayaId, patunganId);
+  // Diterima saya → masuk Patungan di sini; dikirim saya → transaksi keluar disusun bersama nota (bagian trip + talangan)
+  const kolom = body.keId === sayaId ? kolomBayar(s, uid, clock, t, b, sayaId, patunganId) : null;
+  let talanganId: string;
+  ({ talanganId, s } = await siapTalangan(c, s, uid));
 
   const p = perubahan(s, uid, clock);
   const trId = tulisTransaksiNota(p, uid, undefined, kolom);
-  p.insert("TripBayar", [{ id: newId("TripBayar", s.bayar), user_id: uid, trip_id: t.id, ...b, transaksi_id: trId }], "bayar");
+  const bayarId = newId("TripBayar", s.bayar);
+  p.insert("TripBayar", [{ id: bayarId, user_id: uid, trip_id: t.id, ...b, transaksi_id: trId, transaksi_talangan_id: "" }], "bayar");
+  susunTransaksiTrip(p, uid, clock, t.id, talanganId);
   await p.simpan(c);
-  return c.json({ ...toDto(p.isi, t), peringatan: kolom?.tipe === "keluar" ? peringatanUntuk(p.isi, trId) : [] }, 201);
+  return c.json({ ...toDto(p.isi, t), peringatan: body.dariId === sayaId ? peringatanUntuk(p.isi, p.isi.bayar.find((r) => r.data.id === bayarId)?.data) : [] }, 201);
 });
 
 /** Batalkan pelunasan; transaksinya ikut terhapus. */
@@ -568,9 +655,11 @@ trip.delete("/:id/bayar/:bid", async (c) => {
   const t = findOwned(s.trip, c.req.param("id"), uid).data;
   const b: Bayar = findOwned(s.bayar, c.req.param("bid"), uid).data;
   if (b.trip_id !== t.id) throw notFound();
-  const p = perubahan(s, uid, c.var.clock);
-  tulisTransaksiNota(p, uid, s.transaksi.find((r) => r.data.id === b.transaksi_id)?.data, null);
+  const { talanganId, s: isi } = await siapTalangan(c, s, uid);
+  const p = perubahan(isi, uid, c.var.clock);
+  hapusTransaksiDari(p, uid, b);
   p.hapus("TripBayar", b.id, "bayar");
+  susunTransaksiTrip(p, uid, c.var.clock, t.id, talanganId);
   await p.simpan(c);
   return c.json(toDto(p.isi, t));
 });

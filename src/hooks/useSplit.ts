@@ -8,6 +8,9 @@ export interface SplitPeserta {
   nominal: number;
   lunas: boolean;
   transaksiId: string | null;
+  /** Akun uang masuk (pilihan peserta atau akun penerima split); null kalau belum lunas / "saya". */
+  akunId: string | null;
+  akunNama: string | null;
 }
 
 export interface SplitItem {
@@ -17,6 +20,8 @@ export interface SplitItem {
   harga: number;
   /** ID peserta pemilik item. */
   peserta: string[];
+  /** Unit milik tiap peserta, sejajar dengan `peserta`; null = bagi rata. */
+  porsi: number[] | null;
 }
 
 export interface BelumLunas {
@@ -40,6 +45,10 @@ export interface Split {
   diskon: number;
   total: number;
   transaksiId: string | null;
+  /** Transaksi keluar kategori Talangan = bagian orang lain yang ditalangi (null kalau 0). */
+  transaksiTalanganId: string | null;
+  /** Bagian saya = transaksi keluar kategori pilihan (dihitung anggaran). */
+  bagianSaya: number;
   items: SplitItem[];
   peserta: SplitPeserta[];
   belumLunas: BelumLunas;
@@ -65,7 +74,8 @@ export interface SplitInput {
   servis: number;
   diskon: number;
   peserta: { id?: string; nama: string; saya: boolean }[];
-  items: { nama: string; qty: number; harga: number; peserta: number[] }[];
+  /** `porsi` sejajar dengan `peserta`; tidak dikirim / null = bagi rata. */
+  items: { nama: string; qty: number; harga: number; peserta: number[]; porsi?: number[] | null }[];
 }
 
 export interface Qris {
@@ -103,6 +113,8 @@ export const simpanSplit = (input: SplitInput, id?: string) =>
 
 export const hapusSplit = (id: string) => send<void>("DELETE", `/split/${id}`);
 
-export const setLunas = (id: string, pesertaId: string, lunas: boolean) => send<Split>("PUT", `/split/${id}/peserta/${pesertaId}/lunas`, { lunas });
+/** `akunId` = akun uang masuk peserta; tidak dikirim = akun penerima split. Sudah lunas + akun beda = pindah akun. */
+export const setLunas = (id: string, pesertaId: string, lunas: boolean, akunId?: string) =>
+  send<Split>("PUT", `/split/${id}/peserta/${pesertaId}/lunas`, akunId ? { lunas, akunId } : { lunas });
 
 export const simpanQris = (payload: string | null) => send<Qris | null>("PUT", "/pengaturan/qris", { payload });

@@ -74,6 +74,8 @@ export function TransaksiItem({ t, pilih }: { t: Transaksi; pilih?: PilihTransak
   const tekanLama = useTekanLama(pilih && !pilih.ids ? () => pilih.mulai(t.id) : undefined);
   const { icon: Icon, cls } = IKON[t.tipe];
   const tarik = t.kodeSistem === "TARIK_TABUNGAN" || t.kodeSistem === "SETOR_TABUNGAN";
+  // Bagian orang lain di split/trip: bukan pengeluaran, diubah lewat Split Bill / Trip
+  const talangan = t.kodeSistem === "TALANGAN";
   const rute = `${t.akunNama} → ${t.akunTujuanNama}`;
   const judul = t.deskripsi || (t.tipe === "transfer" ? rute : (t.kategoriNama ?? "Tanpa kategori"));
   const detail =
@@ -90,6 +92,7 @@ export function TransaksiItem({ t, pilih }: { t: Transaksi; pilih?: PilihTransak
         <span className="flex items-center gap-1.5">
           <span className="truncate font-semibold">{judul}</span>
           {tarik && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-tabungan">Tabungan</span>}
+          {talangan && <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-600">Talangan</span>}
         </span>
         <span className="block truncate text-sm text-stone-500">{detail.filter(Boolean).join(" · ")}</span>
         {t.label && (

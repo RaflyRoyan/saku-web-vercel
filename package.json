@@ -14,7 +14,8 @@
     "db:start": "supabase start -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor",
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
-    "migrasi:sheets": "node --env-file=.env.migrasi --import tsx scripts/migrasi_ke_supabase.ts"
+    "migrasi:sheets": "node --env-file=.env.migrasi --import tsx scripts/migrasi_ke_supabase.ts",
+    "migrasi:talangan": "node --env-file=.env --import tsx scripts/pecah-talangan.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

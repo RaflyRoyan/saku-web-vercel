@@ -1,13 +1,58 @@
 import { useState, type FormEvent } from "react";
-import { Equal, Plus, X } from "lucide-react";
+import { Equal, Minus, Plus, X } from "lucide-react";
 import { Button, fokus } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { useNamaPeserta } from "../../hooks/useSplit";
 import { formatRupiah } from "../../lib/format";
 import { hitungBagian } from "../../lib/splitHitung";
-import type { FormSplit, SetForm } from "./form";
+import { aturPorsi, hapusPesertaItem, togglePemilik, type FormSplit, type SetForm } from "./form";
 
 type Errors = Record<string, string[]> | undefined;
+
+/** "Atur jumlah per orang": stepper unit per pemilik sampai Σ = qty. Tanpa mode ini item dibagi rata (porsi tidak dikirim). */
+function AturPorsi({
+  it,
+  nama,
+  onMode,
+  onUbah,
+}: {
+  it: FormSplit["items"][number];
+  nama: (k: number) => string;
+  onMode: (aktif: boolean) => void;
+  onUbah: (k: number, delta: number) => void;
+}) {
+  const porsi = it.porsi;
+  const sisa = porsi ? it.qty - porsi.reduce((a, w) => a + w, 0) : 0;
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex min-h-9 items-center gap-2 text-sm text-stone-600">
+        <input type="checkbox" className="size-4 accent-brand-700" checked={Boolean(porsi)} onChange={(e) => onMode(e.target.checked)} />
+        Atur jumlah per orang
+      </label>
+      {porsi && (
+        <>
+          {it.peserta.map((p, k) => (
+            <div key={p} className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">{nama(p)}</span>
+              <button type="button" aria-label={`Kurangi ${nama(p)}`} disabled={porsi[k] <= 1} onClick={() => onUbah(k, -1)} className={`flex size-9 items-center justify-center rounded-xl border border-garis disabled:opacity-40 ${fokus}`}>
+                <Minus className="size-4" aria-hidden />
+              </button>
+              <span className="w-8 text-center font-semibold" aria-live="polite">{porsi[k]}</span>
+              <button type="button" aria-label={`Tambah ${nama(p)}`} disabled={sisa <= 0} onClick={() => onUbah(k, 1)} className={`flex size-9 items-center justify-center rounded-xl border border-garis disabled:opacity-40 ${fokus}`}>
+                <Plus className="size-4" aria-hidden />
+              </button>
+            </div>
+          ))}
+          {sisa !== 0 && (
+            <p role="status" className="text-sm text-amber-700">
+              {sisa > 0 ? `Sisa ${sisa} belum dibagi` : `Kelebihan ${-sisa} dari jumlah item (${it.qty})`}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Langkah 3: siapa saja yang ikut & item milik siapa. */
 export function LangkahPeserta({ form, setForm, fe }: { form: FormSplit; setForm: SetForm; fe: Errors }) {
@@ -29,16 +74,17 @@ export function LangkahPeserta({ form, setForm, fe }: { form: FormSplit; setForm
     setForm((f) => ({
       ...f,
       peserta: f.peserta.filter((_, i) => i !== k),
-      items: f.items.map((it) => ({ ...it, peserta: it.peserta.filter((p) => p !== k).map((p) => (p > k ? p - 1 : p)) })),
+      items: f.items.map((it) => hapusPesertaItem(it, k)),
     }));
 
-  const toggle = (i: number, p: number) =>
-    setForm((f) => ({
-      ...f,
-      items: f.items.map((it, j) => (j !== i ? it : { ...it, peserta: it.peserta.includes(p) ? it.peserta.filter((x) => x !== p) : [...it.peserta, p].sort((a, b) => a - b) })),
-    }));
+  const ubahItem = (i: number, fn: (it: FormSplit["items"][number]) => FormSplit["items"][number]) =>
+    setForm((f) => ({ ...f, items: f.items.map((it, j) => (j === i ? fn(it) : it)) }));
+  const toggle = (i: number, p: number) => ubahItem(i, (it) => togglePemilik(it, p));
+  // Porsi pemilik ke-k (indeks di it.peserta) ditambah/dikurangi; minimal 1 unit
+  const ubahPorsi = (i: number, k: number, d: number) =>
+    ubahItem(i, (it) => ({ ...it, porsi: it.porsi?.map((w, j) => (j === k ? Math.max(1, w + d) : w)) ?? null }));
 
-  const bagiRata = () => setForm((f) => ({ ...f, items: f.items.map((it) => ({ ...it, peserta: f.peserta.map((_, i) => i) })) }));
+  const bagiRata = () => setForm((f) => ({ ...f, items: f.items.map((it) => ({ ...it, peserta: f.peserta.map((_, i) => i), porsi: null })) }));
 
   return (
     <div className="flex flex-col gap-4">
@@ -108,6 +154,8 @@ export function LangkahPeserta({ form, setForm, fe }: { form: FormSplit; setForm
             })}
           </div>
           {fe?.[`items.${i}.peserta`] && <p className="text-sm text-keluar">{fe[`items.${i}.peserta`][0]}</p>}
+          {(it.qty > 1 || it.porsi) && it.peserta.length > 0 && <AturPorsi it={it} nama={(k) => form.peserta[k]?.nama ?? ""} onMode={(v) => ubahItem(i, (x) => aturPorsi(x, v))} onUbah={(k, d) => ubahPorsi(i, k, d)} />}
+          {fe?.[`items.${i}.porsi`] && <p className="text-sm text-keluar">{fe[`items.${i}.porsi`][0]}</p>}
         </div>
       ))}
 

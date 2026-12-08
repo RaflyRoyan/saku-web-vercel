@@ -18,6 +18,7 @@ import {
   type ItemAnggaran,
 } from "../hooks/useAnggaran";
 import { useKategori, useKelompokKategori } from "../hooks/useMaster";
+import { KODE_ARUS_KAS } from "../lib/talangan";
 import { usePeriodeList, usePeriodeTerpilih } from "../hooks/usePeriode";
 import { useToast } from "../hooks/useToast";
 import { invalidateKeuangan } from "../hooks/useTransaksi";
@@ -150,7 +151,8 @@ function FormAnggaran({ data, periodeId, onSelesai }: { data: AnggaranPeriode; p
 
   // Sub kategori aktif + sub lama yang sudah punya anggaran (mis. sudah dinonaktifkan)
   const subPer = new Map<string, { id: string; nama: string }[]>();
-  for (const k of kategori.data.filter((k) => k.tipe === "keluar")) {
+  // Talangan & pokok utang = arus kas, tidak bisa dianggarkan (server menolak)
+  for (const k of kategori.data.filter((k) => k.tipe === "keluar" && !(k.kodeSistem && KODE_ARUS_KAS.has(k.kodeSistem)))) {
     const g = k.kelompokId ?? "LAINNYA";
     subPer.set(g, [...(subPer.get(g) ?? []), { id: k.id, nama: k.nama }]);
   }

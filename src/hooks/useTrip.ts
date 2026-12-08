@@ -38,7 +38,10 @@ export interface TripNota {
   servis: number;
   diskon: number;
   total: number;
+  /** Bagian saya di kategori trip (pecahan, null kalau 0 / bukan saya yang bayar). */
   transaksiId: string | null;
+  /** Sisanya, kategori Talangan. */
+  transaksiTalanganId: string | null;
   items: TripItem[];
   /** Bagian per ID peserta (yang 0 tidak ada). */
   bagian: Record<string, number>;
@@ -51,6 +54,7 @@ export interface TripBayar {
   nominal: number;
   tanggal: string;
   transaksiId: string | null;
+  transaksiTalanganId: string | null;
 }
 
 export interface Transfer {
@@ -68,6 +72,8 @@ export interface Trip {
   kategoriId: string;
   kategoriNama: string;
   total: number;
+  /** Bagian saya di semua nota = pengeluaran kategori trip. */
+  bagianSaya: number;
   peserta: TripPeserta[];
   nota: TripNota[];
   bayar: TripBayar[];
